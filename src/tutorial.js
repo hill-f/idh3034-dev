@@ -173,8 +173,10 @@ export const STEPS = [
   {
     id: 'land',
     title: 'SET DOWN',
-    body: (g) => `Touch down slower than ${g.gearLimit().toFixed(1)} m/s, near-upright, with almost ` +
-                 'no sideways drift. Gentle costs you nothing; heavy scars the ground.',
+    body: (g) => `Watch TOUCHDOWN on the flight panel: it is the speed you will arrive at if you ` +
+                 `do nothing, and it turns red above the ${g.gearLimit().toFixed(1)} m/s the legs ` +
+                 'will take. BURN BY is the altitude where a full burn only just stops you — below ' +
+                 'that the ground wins. Land near-upright with almost no sideways drift.',
     done: (tu, g) => g.lander.landed,
   },
   {

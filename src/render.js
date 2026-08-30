@@ -930,6 +930,13 @@ export class Renderer {
       ctx.stroke();
     }, col, 1.2, 0.85);
 
+    // Retro pack: a bright ring of gas leaving in every direction at once.
+    if (l.retroFlash > 0) {
+      const k = l.retroFlash / 0.45;
+      const rr = (G.bodyW * 1.4 + (1 - k) * 5) * M;
+      this.glow(() => { ctx.beginPath(); ctx.arc(0, bodyBase * 0.5, rr, 0, TAU); ctx.stroke(); },
+                '#ffffff', 1.6, k);
+    }
     if (l.throttle > 0.03) {
       const flame = (G.legH * 0.5 + l.throttle * 5.5) * M * (0.82 + Math.random() * 0.36);
       const mouth = bodyBase + G.legH * M * 0.42;
@@ -1023,11 +1030,17 @@ export class Renderer {
     ctx.globalAlpha = 1;
     if (hit) {
       const hx = this.sx(hit.x), hy = this.sy(terrain.heightAt(hit.x));
-      const flat = terrain.flatnessAt(hit.x, 12);
-      const good = flat <= 7 && !terrain.isSubmerged(hit.x);
-      const c = good ? INK : ALARM;
-      this.line(hx - 9, hy, hx + 9, hy, c, 1.1, 0.9);
-      this.line(hx, hy - 7, hx, hy + 3, c, 1.1, 0.9);
+      const p = l.prediction;
+      const ground = terrain.flatnessAt(hit.x, 12) <= 7 && !terrain.isSubmerged(hit.x);
+      const speed = !p || p.vDown <= (l.gearLimit || 4.5);
+      const c = ground && speed ? INK : ALARM;
+      const k = 10 * this.px;
+      this.line(hx - k, hy, hx + k, hy, c, 1.2, 0.95);
+      this.line(hx, hy - k * 0.8, hx, hy + k * 0.35, c, 1.2, 0.95);
+      if (p && !speed) {
+        this.text(`${p.vDown.toFixed(0)} m/s`, hx, hy - k * 2,
+                  { size: 10, colour: ALARM, align: 'center' });
+      }
     }
   }
 

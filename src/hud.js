@@ -3,7 +3,7 @@
 
 import { SegmentDisplay } from './segment.js';
 import { clamp, sig, commas, duration } from './util.js';
-import { canRead } from './upgrades.js';
+import { canRead, stat } from './upgrades.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -15,7 +15,8 @@ export class Hud {
       alt: $('s-alt'), vs: $('s-vs'), hs: $('s-hs'),
       fuel: $('b-fuel'), fuelV: $('v-fuel'), hull: $('b-hull'), hullV: $('v-hull'),
       thr: $('b-thr'), thrV: $('v-thr'),
-      att: $('v-att'), twr: $('v-twr'), gee: $('v-gee'), q: $('v-q'),
+      att: $('v-att'), twr: $('v-twr'), gee: $('v-gee'),
+      tdn: $('v-tdn'), burn: $('v-burn'), retro: $('v-retro'),
       eva: $('p-eva'), o2: $('b-o2'), o2V: $('v-o2'), strain: $('b-strain'),
       strainV: $('v-strain'), suit: $('v-suit'), toship: $('v-toship'),
       margin: $('v-margin'),
@@ -80,7 +81,26 @@ export class Hud {
     const twr = l.twr;
     e.twr.textContent = `${twr.toFixed(2)}${twr < 1.15 ? ' LOW' : ''}`;
     e.gee.textContent = `${l.gee.toFixed(2)} g`;
-    e.q.textContent = `${commas(l.q)} Pa`;
+
+    // What this trajectory arrives at, against what the legs will take.
+    const gear = stat(ship, 'gear');
+    const pred = l.prediction;
+    const tdn = l.landed ? 'DOWN' : pred ? `${pred.vDown.toFixed(1)} m/s` : '—';
+    if (e.tdn.textContent !== tdn) e.tdn.textContent = tdn;
+    const tcls = l.landed || !pred ? ''
+      : pred.vDown > gear ? 'bad' : pred.vDown > gear * 0.7 ? 'warn' : 'good';
+    if (e.tdn._c !== tcls) { e.tdn.className = `val ${tcls}`; e.tdn._c = tcls; }
+
+    const ba = l.brakeAlt || 0;
+    const burn = l.landed || ba <= 0 ? '—' : `${Math.round(ba)} m`;
+    if (e.burn.textContent !== burn) e.burn.textContent = burn;
+    const bcls = l.landed || ba <= 0 ? '' : alt < ba ? 'bad' : alt < ba * 1.4 ? 'warn' : '';
+    if (e.burn._c !== bcls) { e.burn.className = `val ${bcls}`; e.burn._c = bcls; }
+
+    const rt = l.retroMax ? `${l.retro} / ${l.retroMax}` : 'NOT FITTED';
+    if (e.retro.textContent !== rt) e.retro.textContent = rt;
+    const rcls = l.retroMax && l.retro === 0 ? 'warn' : '';
+    if (e.retro._c !== rcls) { e.retro.className = `val ${rcls}`; e.retro._c = rcls; }
   }
 
   eva(ex, distToShip) {

@@ -18,6 +18,12 @@ export const UPGRADES = {
     desc: 'Rotation authority and how fast the ship settles into a new attitude.',
     levels: [2.4, 3.0, 3.7, 4.5, 5.4], cost: [0, 80, 180, 380, 800],
   },
+  retro: {
+    label: 'RETRO PACK', unit: 'charges',
+    desc: 'Solid decelerators. One press kills most of your speed, burns nothing from the ' +
+          'main tank, and works where there is no air to brake against. Recharged between worlds.',
+    levels: [0, 2, 3, 5], cost: [0, 200, 480, 1100],
+  },
   gear: {
     label: 'LANDING GEAR', unit: 'm/s',
     desc: 'Touchdown speed the legs will absorb. A gentle landing is also a quiet one.',

@@ -63,6 +63,9 @@ export class Lander {
     this.throttle = 0;
     this.fuel = stat(flight.ship, 'fuel');
     this.fuelMax = this.fuel;
+    this.retro = stat(flight.ship, 'retro');   // braking charges left
+    this.retroMax = this.retro;
+    this.retroFlash = 0;
     this.hull = 100;
     this.landed = false;
     this.dead = false;
@@ -73,7 +76,6 @@ export class Lander {
     this.gee = 0;
     this.q = 0;
     this.localP = 0;
-    this.impact = 0;         // ecological cost accrued this visit
     this.touchdownSpeed = 0;
     this.trail = [];
   }
@@ -81,6 +83,41 @@ export class Lander {
   get altitude() { return this.y - this.f.t.heightAt(this.x); }
   get speed() { return Math.hypot(this.vx, this.vy); }
   get twr() { return stat(this.f.ship, 'thrust') / Math.max(this.f.g, 0.01); }
+  get gearLimit() { return stat(this.f.ship, 'gear'); }
+
+  // Where this trajectory ends and how hard, assuming no further thrust. This
+  // is the number that answers "am I coming in too fast", and without it the
+  // only way to find out was to arrive.
+  predictTouchdown(horizon = 40) {
+    const f = this.f;
+    let x = this.x, y = this.y, vx = this.vx, vy = this.vy;
+    const dt = 0.1;
+    for (let i = 0; i * dt < horizon; i++) {
+      const ground = f.t.heightAt(x);
+      if (y <= ground) {
+        return { x, vDown: -vy, lateral: Math.abs(vx), t: i * dt,
+                 flat: f.t.flatnessAt(x, 12), wet: f.t.isSubmerged(x) };
+      }
+      const alt = y - ground;
+      const rho = f.densityAt(alt);
+      const w = f.windAt(alt, this.time);
+      const rvx = vx - w, v = Math.hypot(rvx, vy);
+      const drag = rho > 0 ? 0.5 * rho * v * BALLISTIC : 0;
+      vx += -drag * rvx * dt;
+      vy += (-f.g - drag * vy) * dt;
+      x = wrap(x + vx * dt, f.t.width);
+      y += vy * dt;
+    }
+    return null;
+  }
+
+  // The altitude at which a full burn only just stops the descent. Below this
+  // the ground wins whatever you do.
+  brakeAltitude() {
+    const net = stat(this.f.ship, 'thrust') - this.f.g;
+    if (net <= 0 || this.vy >= 0) return 0;
+    return (this.vy * this.vy) / (2 * net);
+  }
 
   update(dt, input, game) {
     if (this.dead) return;
@@ -106,6 +143,9 @@ export class Lander {
     this.angle = wrap(this.angle + this.angVel * dt + Math.PI, TAU) - Math.PI;
 
     /* -------------------------------------------------------- thrust --- */
+    if (input.hit('brake')) this.fireRetro();
+    this.retroFlash = Math.max(0, this.retroFlash - dt);
+
     const wantThrottle = (this.auto || input.held('thrust')) && this.fuel > 0 ? 1 : 0;
     // Asymmetric ramp: spools up fast, tails off a touch slower, so a tap of
     // thrust still gives a crisp, readable impulse.
@@ -179,6 +219,29 @@ export class Lander {
     if (this.hull <= 0 && !this.dead) this.destroy(game, 'HULL FAILURE');
   }
 
+  // A solid decelerator: one hard shove against the direction of travel. It
+  // burns nothing from the main tank and works where there is no air to brake
+  // against, which is the case the main engine struggles with most.
+  fireRetro() {
+    if (this.retro <= 0 || this.landed || this.dead) return false;
+    const sp = Math.hypot(this.vx, this.vy);
+    if (sp < 1) return false;
+    this.retro--;
+    this.retroFlash = 0.45;
+    // Kills a fixed fraction of the speed, floored so it is worth using late.
+    const dv = Math.min(sp, Math.max(18, sp * 0.55));
+    this.vx -= (this.vx / sp) * dv;
+    this.vy -= (this.vy / sp) * dv;
+    for (let i = 0; i < 26; i++) {
+      const a = Math.atan2(-this.vy, -this.vx) + (Math.random() - 0.5) * 1.5;
+      const sp2 = 30 + Math.random() * 70;
+      this.exhaust.push({ x: this.x, y: this.y, vx: this.vx + Math.cos(a) * sp2,
+                          vy: this.vy + Math.sin(a) * sp2,
+                          life: 0.4 + Math.random() * 0.4, age: 0 });
+    }
+    return true;
+  }
+
   checkHazards(dt, game) {
     const w = [];
     const f = this.f, sh = f.ship;
@@ -206,12 +269,16 @@ export class Lander {
       w.push({ t: `THERMAL LOAD ${localT.toFixed(0)} K`, s: 2 });
     }
 
-    // Time-to-impact against the ground, the reading that actually keeps you alive.
-    const ttc = this.vy < -0.6 ? alt / -this.vy : Infinity;
-    if (!this.landed && ttc < 3.2 && -this.vy > stat(sh, 'gear')) {
-      w.push({ t: 'DESCENT RATE — PULL UP', s: 2 });
-    } else if (!this.landed && ttc < 6 && -this.vy > stat(sh, 'gear') * 0.8) {
-      w.push({ t: 'HIGH DESCENT RATE', s: 1 });
+    // How the arrival is shaping up, rather than only how fast you are going.
+    const pred = this.landed || this.dead ? null : this.predictTouchdown();
+    this.prediction = pred;
+    const gear = stat(sh, 'gear');
+    const brakeAlt = this.brakeAltitude();
+    this.brakeAlt = brakeAlt;
+    if (pred && pred.vDown > gear) {
+      const room = alt - brakeAlt;
+      if (room < brakeAlt * 0.35 || pred.t < 2.5) w.push({ t: `TOO FAST — ${pred.vDown.toFixed(0)} m/s AT TOUCHDOWN`, s: 2 });
+      else w.push({ t: `BURN BY ${Math.max(0, brakeAlt).toFixed(0)} m`, s: 1 });
     }
     if (this.fuel / this.fuelMax < 0.12 && this.fuel > 0) w.push({ t: 'PROPELLANT LOW', s: 1 });
     if (this.fuel <= 0) w.push({ t: 'PROPELLANT EXHAUSTED', s: 2 });
@@ -260,9 +327,10 @@ export class Lander {
     this.y = ground;
     this.vy = 0; this.vx *= 0.2; this.angVel = 0;
     this.angle = approach(this.angle, 0, 1, 1);
-    // A firm landing scars the ground; a feather-light one does not.
+    // A firm landing scars the ground; a feather-light one does not. The
+    // ecological score belongs to the survey, not to a lander that gets thrown
+    // away and replaced — keeping a copy here meant none of it was ever counted.
     const harshness = clamp((vDown / gearLimit - 0.45) / 0.55, 0, 1);
-    this.impact += harshness * 5;
     game?.onLanded?.(harshness, vDown);
   }
 
@@ -271,9 +339,6 @@ export class Lander {
     this.dead = true;
     this.deadReason = reason;
     this.throttle = 0;
-    // A wreck: everything an abandoned lander leaves behind, scattered, plus
-    // whatever the impact did to the ground it hit.
-    this.impact += 45;
     game?.onDestroyed?.(reason);
   }
 

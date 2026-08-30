@@ -67,6 +67,7 @@ export class Game {
     this.landingSite = null;
     this.landingClass = null;
     this.abandoned = false;
+    this.wrecked = 0;
     this.evaLocked = false;
     this.paused = false;
     this.ascending = false;
@@ -169,7 +170,8 @@ export class Game {
     this.hud.warnings(l.warnings);
     this.hud.hints(l.landed
       ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> MENU · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS'
-      : '<kbd>W</kbd> THRUST · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>SHIFT</kbd>+<kbd>A</kbd><kbd>D</kbd> SLIDE · <kbd>Q</kbd> LEVEL · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS');
+      : `<kbd>W</kbd> THRUST · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>SHIFT</kbd>+<kbd>A</kbd><kbd>D</kbd> SLIDE · <kbd>Q</kbd> LEVEL${
+          l.retroMax ? ' · <kbd>S</kbd> RETRO' : ''} · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS`);
   }
 
   updateEva(dt) {
@@ -361,6 +363,8 @@ export class Game {
 
   onLanded(harshness, vDown) {
     this.stats.landings++;
+    // A firm set-down scars the ground; a feather-light one does not.
+    this.impact += harshness * 5;
     // Recorded because it is the one patch of this world the survey has secured.
     this.landingSite = { x: this.lander.x, y: this.terrain.heightAt(this.lander.x) };
     this.landingClass = this.terrain.terrainClassAt(this.lander.x);
@@ -386,6 +390,10 @@ export class Game {
   }
 
   onDestroyed(reason) {
+    // A wreck: everything an abandoned lander leaves behind, scattered, plus
+    // whatever the impact did to the ground it hit.
+    this.impact += 45;
+    this.wrecked = (this.wrecked || 0) + 1;
     this.stats.losses++;
     this.audio.boom();
     this.r.shake = 1.1;
@@ -847,8 +855,8 @@ export class Game {
     this.open(`
       <h1 style="font-size:clamp(18px,3vmin,32px)">${p.name.toUpperCase()}<small>${p.designation} · ${p.coords.sector} · SURVEY CLOSED</small></h1>
       <p class="lede">${fieldNote(p, s)}${this.abandoned
-        ? ' <em>A lander is still down there, and will be for as long as the rock lasts.</em>'
-        : ''}</p>
+        ? ' <em>A lander is still down there, and will be for as long as the rock lasts.</em>' : ''}${
+        this.wrecked ? ` <em>${this.wrecked === 1 ? 'A wreck is' : `${this.wrecked} wrecks are`} down there too.</em>` : ''}</p>
       <div class="rule"></div>
       <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
         <div class="card" style="cursor:default"><h3>${s.count}/${s.total}</h3><div class="sub">READINGS</div></div>

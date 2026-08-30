@@ -78,6 +78,7 @@ id selector can resurrect it.
 | `W` / `↑` / `Space` | main engine |
 | `A` `D` / `←` `→` | rotate |
 | `Shift` + `A` `D` | lateral thrusters — slide sideways, staying upright |
+| `S` / `↓` | fire the retro pack, if one is fitted |
 | `Q` | auto-level |
 | `F` | disembark / board the lander |
 | `E` | survey the site you are standing at (hold) |
@@ -107,6 +108,12 @@ the record.
    `Shift` to translate on the lateral thrusters instead of rotating — the ship
    holds itself level while it slides, which is how you kill drift without
    tipping the whole vehicle over and back.
+   Two readouts do the arithmetic for you: **TOUCHDOWN** is the speed you will
+   arrive at if you do nothing, red above what the legs will take, and **BURN
+   BY** is the altitude at which a full burn only just stops the descent. A
+   **retro pack** buys you a few solid decelerators — one press kills most of
+   your speed, spends nothing from the main tank, and works where there is no
+   air to brake against.
    **Where** you set down matters: a summit, a crater floor, a basin and a
    shoreline each put different instruments within reach, and the outstanding
    panel lists what a second landing somewhere else would be worth.
