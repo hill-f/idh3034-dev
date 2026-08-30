@@ -22,7 +22,12 @@ createServer(async (req, res) => {
   if (!path.startsWith(root)) { res.writeHead(403).end('forbidden'); return; }
   try {
     const body = await readFile(path);
-    res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream' });
+    // No caching: during development a stale script or stylesheet looks exactly
+    // like a bug that will not go away no matter what you change.
+    res.writeHead(200, {
+      'content-type': TYPES[extname(path)] || 'application/octet-stream',
+      'cache-control': 'no-store, max-age=0',
+    });
     res.end(body);
   } catch {
     res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');

@@ -712,6 +712,7 @@ export class Game {
         ${seen ? '<button class="btn ghost" data-a="log">FIELD CATALOGUE</button>' : ''}
         ${seen ? '<button class="btn ghost" data-a="refit">REFIT</button>' : ''}
         <button class="btn ghost" data-a="display">DISPLAY</button>
+        <button class="btn ghost" data-a="diag">CANNOT SEE THE GAME?</button>
         ${seen ? '<button class="btn ghost" data-a="wipe">ERASE LOG</button>' : ''}
       </div>
       <p class="lede" style="font-size:9.5px;color:var(--ink-3)">
@@ -727,6 +728,7 @@ export class Game {
         if (a === 'log') this.showCatalog(() => this.showTitle());
         if (a === 'refit') this.showRefit(() => this.showTitle());
         if (a === 'display') this.showDisplay(() => this.showTitle());
+        if (a === 'diag') this.showDiagnostic(() => this.showTitle());
         if (a === 'wipe') { wipe(); location.reload(); }
       };
     });
@@ -978,7 +980,7 @@ export class Game {
       <div class="btnrow">
         <button class="btn" data-a="back">DONE</button>
         <button class="btn ghost" data-a="max">MAXIMUM LEGIBILITY</button>
-        <button class="btn ghost" data-a="test">TEST PATTERN</button>
+        <button class="btn ghost" data-a="diag">CANNOT SEE THE GAME?</button>
         <button class="btn ghost" data-a="reset">RESET</button>
       </div>`, (root) => {
       const sync = () => {
@@ -1011,10 +1013,102 @@ export class Game {
           this.r.resize();
           this.showDisplay(back);
         }
-        if (a === 'test') this.showTestPattern(() => this.showDisplay(back));
+        if (a === 'diag') this.showDiagnostic(() => this.showDisplay(back));
         if (a === 'back') { this.close(); back(); }
       };
       sync();
+    });
+  }
+
+  // The decisive test. The same six colours are shown twice: once as plain CSS
+  // backgrounds, once painted by a 2D canvas context. Menus render correctly, so
+  // if the DOM row is bright and the canvas row is not, the problem is the
+  // canvas reaching the screen — which no change to the scene's palette can fix.
+  showDiagnostic(back) {
+    const swatches = [
+      ['SKY', 'rgb(96,72,54)'], ['GROUND', 'rgb(44,104,92)'], ['CRUST', 'rgb(216,255,240)'],
+      ['INK', 'rgb(125,243,192)'], ['MARKER', 'rgb(255,194,87)'], ['MID GREY', 'rgb(128,128,128)'],
+    ];
+    // Sampled from the live scene before this panel covers it.
+    const r = this.r, ctx = r.ctx;
+    let samples = [];
+    try {
+      for (const [fx, fy] of [[0.5, 0.25], [0.5, 0.55], [0.25, 0.8], [0.75, 0.8]]) {
+        const d = ctx.getImageData(Math.round(r.c.width * fx), Math.round(r.c.height * fy), 1, 1).data;
+        samples.push(`${d[0]},${d[1]},${d[2]}`);
+      }
+    } catch (e) { samples = [`unreadable: ${e.name}`]; }
+    const lum = samples.filter((v) => /^\d/.test(v))
+      .map((v) => { const [a, b2, c] = v.split(',').map(Number); return Math.round(0.2126 * a + 0.7152 * b2 + 0.0722 * c); });
+    const box = r.c.getBoundingClientRect();
+    const report = [
+      `exosphere display report`,
+      `agent        ${navigator.userAgent}`,
+      `devicePixelRatio ${window.devicePixelRatio}`,
+      `canvas css   ${Math.round(box.width)} x ${Math.round(box.height)}`,
+      `canvas store ${r.c.width} x ${r.c.height}  (renderer ${r.w} x ${r.h}, dpr ${r.dpr})`,
+      `stroke unit  ${r.px.toFixed(2)}`,
+      `scene pixels ${samples.join('  ')}`,
+      `scene luma   ${lum.join(', ') || 'n/a'}`,
+      `settings     ${JSON.stringify(display)}`,
+    ].join('\n');
+
+    this.open(`
+      <h1 style="font-size:clamp(16px,2.6vmin,26px)">DISPLAY DIAGNOSTIC<small>IS THE CANVAS REACHING YOUR SCREEN?</small></h1>
+      <p class="lede">Both rows below are the same six colours. The top row is drawn by the browser as
+      plain page elements — the same machinery the menus use, which you have said look right. The
+      bottom row is painted by the canvas, which is what the game world is drawn with.</p>
+      <div style="display:grid;gap:.5em">
+        <span class="lbl">PAGE ELEMENTS</span>
+        <div style="display:flex;gap:4px;height:64px">
+          ${swatches.map(([n, c]) => `<div style="flex:1;background:${c};display:flex;align-items:flex-end;padding:4px">
+             <span style="font-size:9px;color:#000;letter-spacing:.1em">${n}</span></div>`).join('')}
+        </div>
+        <span class="lbl">CANVAS</span>
+        <canvas id="d-canvas" style="width:100%;height:64px;display:block"></canvas>
+      </div>
+      <p class="lede"><em>If the two rows match, the canvas is fine</em> and the sliders can reach whatever
+      your screen needs. <em>If the bottom row is black, missing or far darker</em>, canvas rendering is
+      not reaching your display — turn on COMPATIBILITY MODE below, and send me the report.</p>
+      <div class="scrollbox" style="padding:.8em"><pre id="d-report" style="font-size:10px;line-height:1.7;
+        color:var(--ink-2);white-space:pre-wrap;text-transform:none;letter-spacing:.02em">${report.replace(/[<>&]/g, (m) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[m]))}</pre></div>
+      <div class="btnrow">
+        <button class="btn" data-a="back">DONE</button>
+        <button class="btn ghost" data-a="flat">${display.flat ? 'COMPATIBILITY MODE: ON' : 'COMPATIBILITY MODE: OFF'}</button>
+        <button class="btn ghost" data-a="copy">COPY REPORT</button>
+        <button class="btn ghost" data-a="test">FULL-SCREEN TEST PATTERN</button>
+      </div>`, (root) => {
+      // Paint the canvas row with the plainest possible calls.
+      const c = root.querySelector('#d-canvas');
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = c.getBoundingClientRect();
+      c.width = Math.max(1, Math.round(rect.width * dpr));
+      c.height = Math.max(1, Math.round(rect.height * dpr));
+      const g = c.getContext('2d');
+      const bw = c.width / swatches.length;
+      swatches.forEach(([n, col], i) => {
+        g.fillStyle = col;
+        g.fillRect(i * bw, 0, bw, c.height);
+        g.fillStyle = '#000';
+        g.font = `${Math.round(9 * dpr)}px ui-monospace, monospace`;
+        g.fillText(n, i * bw + 5 * dpr, c.height - 6 * dpr);
+      });
+      root.onclick = (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'back') { this.close(); back(); }
+        if (a === 'flat') {
+          setDisplay({ flat: display.flat ? 0 : 1 });
+          this.r.resize();
+          this.showDiagnostic(back);
+        }
+        if (a === 'copy') {
+          navigator.clipboard?.writeText(report).then(
+            () => this.hud.say('REPORT COPIED', 2),
+            () => { const el = root.querySelector('#d-report'); const sel = getSelection();
+                    sel.removeAllRanges(); const rg = document.createRange(); rg.selectNode(el); sel.addRange(rg); });
+        }
+        if (a === 'test') this.showTestPattern(() => this.showDiagnostic(back));
+      };
     });
   }
 

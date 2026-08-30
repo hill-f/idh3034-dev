@@ -12,6 +12,7 @@ export const DEFAULTS = {
   contrast: 1.0,   // multiplies the brightness of the scene's own colours
   weight: 1.0,     // stroke weight multiplier
   crt: 0.55,       // scanline and vignette strength, 0 disables them
+  flat: 0,         // 1 avoids gradients and blend modes entirely (compatibility)
 };
 
 export const display = { ...DEFAULTS };

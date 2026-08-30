@@ -40,13 +40,24 @@ export class Renderer {
     this.shake = 0;
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    // A window listener alone is not enough: the canvas box can settle after
+    // construction (late layout, web fonts, a flex parent resolving), and a
+    // canvas sized from a stale measurement stays wrong until something else
+    // happens to fire a window resize.
+    if (window.ResizeObserver) {
+      this._ro = new ResizeObserver(() => this.resize());
+      this._ro.observe(canvas);
+    }
   }
 
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const r = this.c.getBoundingClientRect();
-    this.w = Math.max(1, Math.round(r.width));
-    this.h = Math.max(1, Math.round(r.height));
+    const w = Math.max(1, Math.round(r.width || this.c.clientWidth || window.innerWidth));
+    const h = Math.max(1, Math.round(r.height || this.c.clientHeight || window.innerHeight));
+    if (w === this.w && h === this.h && dpr === this.dpr && this._weight === display.weight) return;
+    this._weight = display.weight;
+    this.w = w; this.h = h;
     this.c.width = this.w * dpr;
     this.c.height = this.h * dpr;
     this.dpr = dpr;
@@ -191,6 +202,12 @@ export class Renderer {
     const [hue, sat, light] = skyAccent(planet);
     // Anchored to the visible column rather than the whole world, so the band
     // of colour sits where the atmosphere actually is on screen.
+    if (display.flat) {
+      // No gradient, no blending: the plainest thing a 2D context can do.
+      ctx.fillStyle = hsl(hue, sat, lift(light * 0.7));
+      ctx.fillRect(0, 0, this.w, this.h);
+      return;
+    }
     const groundY = clamp(this.sy(terrain.maxH * 0.4), this.h * 0.35, this.h * 1.35);
     const topY = Math.min(this.sy(terrain.ceiling * 1.25), 0);
     const grad = ctx.createLinearGradient(0, topY, 0, groundY);
@@ -315,7 +332,7 @@ export class Renderer {
 
   drawAtmosphere(planet, terrain, flight, t) {
     const P = planet.atmo.pressure;
-    if (P < 5e-4) return;
+    if (P < 5e-4 || display.flat) return;
     const main = this.ctx;
     const ctx = this.atmoBuffer();
     const S = ATMO_SCALE;
@@ -436,7 +453,7 @@ export class Renderer {
   // air, so it washes toward the sky colour.
   drawDepthHaze(planet, terrain) {
     const P = planet.atmo.pressure;
-    if (P < 0.02) return;
+    if (P < 0.02 || display.flat) return;
     const veil = clamp(this.altFrac * 1.15, 0, 1) * clamp(Math.log10(P + 0.02) * 0.35 + 0.6, 0.1, 1);
     if (veil < 0.02) return;
     const ctx = this.ctx;
@@ -505,11 +522,15 @@ export class Renderer {
     // body rather than a hole cut out of the sky.
     let topPix = this.h;
     for (let i = 1; i < pts.length; i += 2) if (pts[i] < topPix) topPix = pts[i];
-    const gg = ctx.createLinearGradient(0, topPix, 0, Math.min(topPix + this.h * 0.75, this.h + 40));
-    gg.addColorStop(0, hsl(166, 0.42, lift(0.185)));
-    gg.addColorStop(0.30, hsl(168, 0.45, lift(0.115)));
-    gg.addColorStop(1, hsl(172, 0.48, lift(0.048)));
-    ctx.fillStyle = gg;
+    if (display.flat) {
+      ctx.fillStyle = hsl(167, 0.44, lift(0.16));
+    } else {
+      const gg = ctx.createLinearGradient(0, topPix, 0, Math.min(topPix + this.h * 0.75, this.h + 40));
+      gg.addColorStop(0, hsl(166, 0.42, lift(0.185)));
+      gg.addColorStop(0.30, hsl(168, 0.45, lift(0.115)));
+      gg.addColorStop(1, hsl(172, 0.48, lift(0.048)));
+      ctx.fillStyle = gg;
+    }
     ctx.fill();
 
     // Sparse interior hatching gives the ground body without costing much.
@@ -532,7 +553,7 @@ export class Renderer {
     // Horizon haze: a faint band hugging the ground line, so an airless world
     // still separates from the sky.
     ctx.save();
-    ctx.globalAlpha = 0.10;
+    ctx.globalAlpha = display.flat ? 0 : 0.10;
     ctx.strokeStyle = INK;
     ctx.lineWidth = 14 * this.px;
     ctx.beginPath();
@@ -1192,9 +1213,16 @@ export class Renderer {
     if (e > 0.01) {
       // Additive: lifts the blacks, which is what actually rescues a dark scene
       // on a bright panel. At the top of the range it should be unmissable.
+      // Flat mode blends toward white with plain source-over instead, in case a
+      // compositing path is what is eating the picture.
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = `rgb(${Math.round(e * 34)},${Math.round(e * 46)},${Math.round(e * 42)})`;
+      if (display.flat) {
+        ctx.globalAlpha = Math.min(0.5, e * 0.16);
+        ctx.fillStyle = '#cfe8df';
+      } else {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = `rgb(${Math.round(e * 34)},${Math.round(e * 46)},${Math.round(e * 42)})`;
+      }
       ctx.fillRect(0, 0, this.w, this.h);
       ctx.restore();
     }

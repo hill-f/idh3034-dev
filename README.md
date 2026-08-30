@@ -66,11 +66,15 @@ layer above a `<canvas>` is the one thing in the page that can swallow the whole
 scene depending on the browser's compositing path, and no amount of adjusting the
 scene's own colours can rescue it when that happens.
 
-If the picture is still wrong, the display panel has a **TEST PATTERN** — a
-labelled greyscale ramp painted straight onto the canvas. If those bars are
-invisible, the canvas is not reaching the screen and the problem is compositing,
-not the palette. If they are visible, the sliders can reach whatever your display
-needs.
+If the picture is still wrong, there is a **CANNOT SEE THE GAME?** button on the
+title screen. It shows the same six colours twice — once as ordinary page
+elements (the machinery the menus use) and once painted by a canvas (the
+machinery the game world uses). If the two rows match, the canvas is fine and
+the sliders can reach whatever your display needs. If the canvas row is black,
+missing or far darker, canvas rendering is not reaching your screen, which is a
+different problem entirely; that panel has a **compatibility mode** that avoids
+gradients and blend modes altogether, a full-screen test pattern, and a copyable
+report of what your browser is actually doing.
 
 ## Controls
 
