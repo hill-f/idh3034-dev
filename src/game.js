@@ -5,7 +5,7 @@ import { trainingPlanet, Tutorial } from './tutorial.js';
 import { generateTerrain } from './terrain.js';
 import { buildCatalogue, Survey, BANDS, BAND_LABEL, INSTRUMENTS } from './dataset.js';
 import { Flight, Lander, Explorer } from './ship.js';
-import { UPGRADES, makeShip, stat, costOf, canRead } from './upgrades.js';
+import { UPGRADES, makeShip, migrateShip, stat, costOf, canRead } from './upgrades.js';
 import { Renderer, INK, WARN } from './render.js';
 import { Hud } from './hud.js';
 import { Audio } from './audio.js';
@@ -24,7 +24,7 @@ export class Game {
     this.audio = new Audio();
 
     const saved = load();
-    this.ship = saved?.ship ?? makeShip();
+    this.ship = migrateShip(saved?.ship ?? makeShip());
     this.catalog = saved?.catalog ?? [];
     this.stats = saved?.stats ?? { visited: 0, data: 0, landings: 0, losses: 0, eva: 0 };
     this.jump = saved?.jump ?? 0;

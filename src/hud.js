@@ -33,14 +33,25 @@ export class Hud {
     };
     this._rows = new WeakMap();
     this._tickerUntil = 0;
+
+    // A page held in the browser cache against freshly loaded scripts is the
+    // classic way for readouts to go missing, and it used to present as the game
+    // freezing rather than as anything to do with the page. Say so instead.
+    this.missing = Object.entries(this.el).filter(([, n]) => !n).map(([k]) => k);
+    if (this.missing.length) {
+      console.warn('[exosphere] HUD nodes missing from the page:', this.missing.join(', '),
+                   '\n  The markup is older than the scripts. Reload with cache disabled ' +
+                   '(Ctrl/Cmd-Shift-R).');
+    }
   }
 
   // Meters animate with a transform so they never trigger layout.
   bar(node, valueNode, frac, text, cls) {
+    if (!node) { if (valueNode) valueNode.textContent = text; return; }
     const w = clamp(frac, 0, 1);
     if (node._w !== w) { node.style.transform = `scaleX(${w})`; node._w = w; }
     const parent = node.parentElement;
-    if (cls !== undefined && parent._cls !== cls) {
+    if (cls !== undefined && parent && parent._cls !== cls) {
       parent.className = `meter${cls ? ' ' + cls : ''}`;
       parent._cls = cls;
     }
@@ -113,20 +124,24 @@ export class Hud {
     this.bar(e.strain, e.strainV, st, `${Math.round(st * 100)}%`, st > 0.7 ? 'alarm' : 'warn');
     this.bar(e.jet, e.jetV, ex.jetFuel, `${Math.round(ex.jetFuel * 100)}%`,
              ex.jetFuel < 0.2 ? 'warn' : '');
-    e.suit.textContent = String(ex.suit);
+    if (e.suit) e.suit.textContent = String(ex.suit);
     // Integrity is what falls take out of the suit; below about a third the
     // walk home is the only sensible plan left.
     const integ = clamp(1 - ex.damage / 1.4, 0, 1);
-    const iTxt = `${Math.round(integ * 100)}%`;
-    if (e.integ.textContent !== iTxt) e.integ.textContent = iTxt;
-    const iCls = integ < 0.35 ? 'bad' : integ < 0.8 ? 'warn' : '';
-    if (e.integ._c !== iCls) { e.integ.className = `val ${iCls}`; e.integ._c = iCls; }
-    e.toship.textContent = `${Math.round(distToShip)} m`;
+    this.val(e.integ, `${Math.round(integ * 100)}%`, integ < 0.35 ? 'bad' : integ < 0.8 ? 'warn' : '');
+    if (e.toship) e.toship.textContent = `${Math.round(distToShip)} m`;
     const m = ex.margin ?? 999;
-    const txt = ex.recharging ? 'RECHARGING' : m > 900 ? '—' : `${Math.max(0, Math.round(m))} s`;
-    if (e.margin.textContent !== txt) e.margin.textContent = txt;
-    const cls = ex.recharging ? 'good' : m < 8 ? 'bad' : m < 22 ? 'warn' : '';
-    if (e.margin._c !== cls) { e.margin.className = `val ${cls}`; e.margin._c = cls; }
+    this.val(e.margin, ex.recharging ? 'RECHARGING' : m > 900 ? '—' : `${Math.max(0, Math.round(m))} s`,
+             ex.recharging ? 'good' : m < 8 ? 'bad' : m < 22 ? 'warn' : '');
+  }
+
+  // Set a readout's text and state class, skipping the write when neither
+  // changed. A missing node is not an error: the game keeps flying without a
+  // gauge, which is the correct failure for an instrument panel.
+  val(node, text, cls) {
+    if (!node) return;
+    if (node.textContent !== text) node.textContent = text;
+    if (cls !== undefined && node._c !== cls) { node.className = `val ${cls}`; node._c = cls; }
   }
   hideEva() { this.el.eva.hidden = true; }
 

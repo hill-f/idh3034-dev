@@ -114,7 +114,36 @@ export function makeShip() {
   return { level: lv, credits: 0, visited: [] };
 }
 
-export const stat = (ship, key) => UPGRADES[key].levels[ship.level[key]];
+// A saved ship written before a refit existed has no level for it, and reading
+// past the end of a levels array yields undefined — which propagates as NaN into
+// whatever physics asked for the number. Every stat is clamped into its own
+// table, so the worst case is a refit reading as unfitted rather than poisoning
+// the simulation.
+export const stat = (ship, key) => {
+  const u = UPGRADES[key];
+  if (!u) return 0;
+  const lv = ship?.level?.[key];
+  const i = Number.isFinite(lv) ? Math.min(Math.max(Math.trunc(lv), 0), u.levels.length - 1) : 0;
+  return u.levels[i];
+};
+
+// Bring a loaded ship up to the current refit list. Saves predate refits added
+// later; without this, every one of them reads as undefined.
+export function migrateShip(ship) {
+  const s = ship && typeof ship === 'object' ? ship : makeShip();
+  if (!s.level || typeof s.level !== 'object') s.level = {};
+  for (const k in UPGRADES) {
+    const lv = s.level[k];
+    s.level[k] = Number.isFinite(lv)
+      ? Math.min(Math.max(Math.trunc(lv), 0), UPGRADES[k].levels.length - 1) : 0;
+  }
+  // Anything in the save that is no longer a refit is dropped rather than kept
+  // as dead weight the refit screen would have to skip over.
+  for (const k in s.level) if (!UPGRADES[k]) delete s.level[k];
+  if (!Number.isFinite(s.credits)) s.credits = 0;
+  if (!Array.isArray(s.visited)) s.visited = [];
+  return s;
+}
 export const maxed = (ship, key) => ship.level[key] >= UPGRADES[key].levels.length - 1;
 export const costOf = (ship, key) => (maxed(ship, key) ? Infinity : UPGRADES[key].cost[ship.level[key] + 1]);
 

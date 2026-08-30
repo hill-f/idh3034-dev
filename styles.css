@@ -68,6 +68,11 @@ body{
   padding:.15em .6em;border-radius:2px}
 #debug-badge kbd{font:inherit}
 
+/* A frame that throws no longer stops the game, so it needs somewhere to say so.
+   Silent failure is the one thing worse than a visible fault. */
+#fault-badge{color:var(--alarm);border:1px solid currentColor;padding:.15em .6em;
+  border-radius:2px;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 #mute{
   margin-left:auto;background:none;border:1px solid var(--ink-4);color:var(--ink-3);
   font:inherit;letter-spacing:0;padding:.25em .8em;border-radius:3px;cursor:pointer;

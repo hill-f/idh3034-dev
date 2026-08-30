@@ -360,6 +360,7 @@ export function generateTerrain(planet) {
                                                 'MARE', 'DORSA', 'FOSSAE', 'MONTES']),
 
     heightAt(x) {
+      if (!Number.isFinite(x)) return 0;
       const t = wrap(x / this.step, N);
       const i = Math.floor(t), f = t - i;
       return lerp(this.h[i], this.h[(i + 1) % N], f);
@@ -368,7 +369,13 @@ export function generateTerrain(planet) {
     // (something to climb or jump), negative cuts into it (something to fall in).
     propAt(x) {
       let d = 0;
+      // A non-finite coordinate indexes the bucket table with NaN and hands back
+      // undefined, which used to throw from inside the frame. The terrain is not
+      // the place to discover that something upstream produced a NaN, so it
+      // answers with flat ground and lets the caller carry on.
+      if (!Number.isFinite(x)) return 0;
       const bucket = this.propBuckets[wrap(Math.floor(x / this.bucketSize), this.propBuckets.length)];
+      if (!bucket) return 0;
       for (const p of bucket) {
         const dx = wrapDelta(p.x, x, this.width);
         if (Math.abs(dx) > p.w) continue;
@@ -387,6 +394,10 @@ export function generateTerrain(planet) {
     // Is there anything growing within `r` metres of x? Used for the exhaust
     // wash that makes flying low over a forest cost you.
     floraNear(x, r = 40) {
+      // An infinite x makes b0 and b1 both Infinity, and `b <= b1; b++` on an
+      // infinity never advances and never ends — a hung tab rather than an
+      // error. Coordinates are checked before they are used, not after.
+      if (!Number.isFinite(x) || !Number.isFinite(r)) return false;
       const b0 = Math.floor((x - r) / this.bucketSize), b1 = Math.floor((x + r) / this.bucketSize);
       for (let b = b0; b <= b1; b++) {
         const list = this.floraBuckets.get(wrap(b, Math.ceil(this.width / this.bucketSize) + 1));
@@ -430,6 +441,7 @@ export function generateTerrain(planet) {
     },
     // Roughness over the lander's footprint decides whether a touchdown holds.
     flatnessAt(x, halfWidth = 14) {
+      if (!Number.isFinite(x) || !(halfWidth > 0)) return Infinity;
       let lo = Infinity, hi = -Infinity;
       for (let d = -halfWidth; d <= halfWidth; d += halfWidth / 4) {
         const y = this.heightAt(x + d);
