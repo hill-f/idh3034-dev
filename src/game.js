@@ -1,0 +1,757 @@
+// Game state, science collection and the screens between flights.
+
+import { generatePlanet } from './planet.js';
+import { generateTerrain } from './terrain.js';
+import { buildCatalogue, Survey, BANDS, BAND_LABEL, INSTRUMENTS } from './dataset.js';
+import { Flight, Lander, Explorer } from './ship.js';
+import { UPGRADES, makeShip, stat, costOf, canRead } from './upgrades.js';
+import { Renderer, INK, WARN } from './render.js';
+import { Hud } from './hud.js';
+import { Audio } from './audio.js';
+import { load, save, wipe } from './save.js';
+import { clamp, lerp, wrap, wrapDelta, commas, sig } from './util.js';
+
+const OVERLAY = document.getElementById('overlay');
+
+export class Game {
+  constructor(canvas, input) {
+    this.input = input;
+    this.r = new Renderer(canvas);
+    this.hud = new Hud();
+    this.audio = new Audio();
+
+    const saved = load();
+    this.ship = saved?.ship ?? makeShip();
+    this.catalog = saved?.catalog ?? [];
+    this.stats = saved?.stats ?? { visited: 0, data: 0, landings: 0, losses: 0, eva: 0 };
+    this.jump = saved?.jump ?? 0;
+
+    this.t = 0;
+    this.state = 'title';
+    this.hud.plate(this.ship);
+    this.showTitle();
+  }
+
+  /* ------------------------------------------------------------ world --- */
+  enterPlanet(seed) {
+    const planet = generatePlanet(seed);
+    const terrain = generateTerrain(planet);
+    planet._terrainSites = terrain.sites;
+    const catalogue = buildCatalogue(planet);
+
+    this.planet = planet;
+    this.terrain = terrain;
+    this.survey = new Survey(planet, catalogue);
+    this.flight = new Flight(planet, terrain, this.ship);
+    this.lander = new Lander(this.flight);
+    this.explorer = null;
+    this.impact = 0;
+    this.scanClock = 0;
+    this.deployClock = 0;
+    this.deadClock = 0;
+    this.observe = new Map();
+    this._toldAbout = new Set();
+    this.formIndex = new Map(planet.bio.forms.map((f, i) => [f, i]));
+    this.r.cam.x = this.lander.x;
+    this.r.cam.y = this.lander.y;
+    this.r.cam.z = 0.2;
+    this.setState('flight');
+    this.hud.hideEva();
+    this.hud.say(`ENTERING EXOSPHERE — ${planet.name.toUpperCase()}`, 4);
+  }
+
+  setState(s) { this.state = s; if (s !== 'flight' && s !== 'eva') this.hud.warnings([]); }
+
+  /* ------------------------------------------------------------- loop --- */
+  update(dt) {
+    this.t += dt;
+    this.flight && (this.flight._t = this.t);
+    const inp = this.input;
+
+    if (this.state === 'flight') this.updateFlight(dt);
+    else if (this.state === 'eva') this.updateEva(dt);
+    else if (this.state === 'lost') {
+      this.deadClock += dt;
+      this.lander.deadAge = this.deadClock;
+      if (this.deadClock > 1.8 && !this._lostShown) { this._lostShown = true; this.showLost(); }
+    }
+    this.hud.tickTicker(performance.now() / 1000);
+  }
+
+  updateFlight(dt) {
+    const inp = this.input, l = this.lander, p = this.planet;
+    l.update(dt, inp, this);
+    this.updateCreatures(dt);
+    this.collectRemote(dt);
+    this.collectSky(dt);
+    if (l.landed) this.collectLanded(dt);
+
+    // Plume wash over anything living below.
+    if (l.throttle > 0.25 && l.altitude < 90) this.disturbBelow(dt);
+
+    if (l.landed && inp.hit('eva')) this.startEva();
+    if (inp.hit('back') && l.landed) this.depart();
+
+    // Leaving: climb back to the top of the atmosphere.
+    if (!l.landed && l.y >= this.terrain.ceiling * 0.985 && l.vy > 0 && this.t > 4) this.depart();
+
+    if (l.dead && this.state === 'flight') { this.setState('lost'); this.deadClock = 0; this._lostShown = false; }
+
+    this.audio.flight(l.throttle, this.flight.densityAt(l.altitude), l.speed);
+    this.r.follow(l, this.terrain, dt, 'flight');
+    if (l.throttle > 0.5) this.r.shake = Math.max(this.r.shake, 0.08 * l.throttle);
+
+    this.hud.header(p, this.survey, l.landed ? 'LANDED' : 'DESCENT');
+    this.hud.flight(l, this.flight, this.ship);
+    this.hud.environment(p, this.flight, l.altitude);
+    this.hud.science(this.survey, this.ship);
+    this.hud.impact(this.impact);
+    this.hud.warnings(l.warnings);
+    this.hud.hints(l.landed
+      ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> LEAVE ORBIT'
+      : '<kbd>W</kbd> THRUST · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>Q</kbd> LEVEL');
+  }
+
+  updateEva(dt) {
+    const inp = this.input, ex = this.explorer, l = this.lander;
+    ex.update(dt, inp, this);
+    this.updateCreatures(dt);
+    this.observeCreatures(dt);
+
+    const d = Math.abs(wrapDelta(ex.x, l.x, this.terrain.width));
+    if (d < 9 && inp.hit('eva')) this.endEva();
+
+    this.r.follow(ex, this.terrain, dt, 'eva');
+    this.hud.header(this.planet, this.survey, 'EVA');
+    this.hud.flight(l, this.flight, this.ship);
+    this.hud.eva(ex, d);
+    this.hud.environment(this.planet, this.flight, 0);
+    this.hud.science(this.survey, this.ship);
+    this.hud.impact(this.impact);
+    this.hud.warnings(ex.warnings);
+    this.hud.hints(d < 9
+      ? '<kbd>F</kbd> BOARD LANDER · <kbd>E</kbd> SURVEY SITE'
+      : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP · <kbd>E</kbd> SURVEY · APPROACH LIFE SLOWLY');
+  }
+
+  /* --------------------------------------------------------- creatures -- */
+  updateCreatures(dt) {
+    const t = this.terrain, p = this.planet;
+    for (const c of t.creatures) {
+      if (!c.alive) continue;
+      c.phase += dt;
+      if (c.airborne) {
+        c.x = wrap(c.x + (c.vx + this.flight.windAt(c.y, this.t) * 0.06) * dt, t.width);
+        c.y += Math.sin(this.t * 0.6 + c.phase) * 4 * dt;
+        c.y = clamp(c.y, 200, t.ceiling * 0.85);
+      } else {
+        c.x = wrap(c.x + c.vx * dt, t.width);
+        if (Math.random() < dt * 0.25) c.vx = -c.vx;
+      }
+      c.flee = Math.max(0, (c.flee || 0) - dt);
+    }
+  }
+
+  // The exhaust plume is the most destructive thing a careful visitor does.
+  disturbBelow(dt) {
+    const l = this.lander;
+    for (const c of this.terrain.creatures) {
+      if (!c.alive || c.airborne) continue;
+      const d = Math.abs(wrapDelta(l.x, c.x, this.terrain.width));
+      if (d < 70) {
+        this.impact += dt * 3.2;
+        c.flee = 1.6;
+        c.vx = Math.sign(wrapDelta(l.x, c.x, this.terrain.width) || 1) * Math.abs(c.vx) * 2.4;
+        if (!c.harmed) { c.harmed = true; this.hud.say('EXHAUST WASH OVER LIVING GROUND', 2.6); }
+      }
+    }
+  }
+
+  // Observation rewards patience: walk up slowly and stand still.
+  observeCreatures(dt) {
+    const ex = this.explorer, t = this.terrain;
+    for (const c of t.creatures) {
+      if (!c.alive || c.seen) continue;
+      const d = Math.hypot(wrapDelta(ex.x, c.x, t.width), (c.airborne ? c.y : t.heightAt(c.x)) - ex.y);
+      if (d > 16) { this.observe.delete(c); continue; }
+      if (Math.abs(ex.vx) > 2.2) {
+        // Charging at wildlife scatters it and costs you the record.
+        if (!c.flee) {
+          c.flee = 2.4;
+          c.vx = Math.sign(wrapDelta(ex.x, c.x, t.width) || 1) * Math.abs(c.vx) * 3;
+          this.impact += 1.2;
+          this.hud.say('SPECIMEN SCATTERED — APPROACH SLOWLY', 2.6);
+        }
+        this.observe.delete(c);
+        continue;
+      }
+      const tm = (this.observe.get(c) || 0) + dt;
+      this.observe.set(c, tm);
+      if (tm > 1.3) {
+        c.seen = true;
+        const i = this.formIndex.get(c.form);
+        if (i !== undefined) this.gain(`species_${i}`);
+        else this.gain('anomaly');
+      }
+    }
+  }
+
+  /* ------------------------------------------------------- collection -- */
+  gain(id) {
+    const e = this.survey.byId.get(id);
+    if (!e || this.survey.has(id)) return false;
+    if (!canRead(this.ship, e)) {
+      // Say what is missing rather than silently doing nothing — the refit
+      // list is long, and this is how the player learns what to buy next.
+      if (!this._toldAbout?.has(id)) {
+        (this._toldAbout ||= new Set()).add(id);
+        this.audio.alarm();
+        this.hud.say(`${e.label} — REQUIRES ${INSTRUMENTS[e.instrument]} TIER ${e.tier || 1}`, 3.6);
+      }
+      return false;
+    }
+    this.survey.collect(id);
+    this.stats.data++;
+    this.audio.chime(e.worth > 50 ? 520 : 760);
+    if (e.worth >= 55) this.hud.say(`${e.label} — ${e.value}`, 4.2);
+    return true;
+  }
+
+  // Remote sensing: everything the orbiter can see, streamed in on arrival.
+  collectRemote(dt) {
+    this.scanClock -= dt;
+    if (this.scanClock > 0) return;
+    const next = this.survey.pending('ORBIT').find((e) => canRead(this.ship, e));
+    if (next) { this.gain(next.id); this.scanClock = 0.22; }
+  }
+
+  // Sky readings only exist in the altitude band the instrument works in, so
+  // a full atmospheric profile means actually flying the whole column.
+  collectSky(dt) {
+    const l = this.lander;
+    if (l.dead) return;
+    this.skyClock = (this.skyClock || 0) - dt;
+    if (this.skyClock > 0) return;
+    const frac = clamp(l.altitude / this.terrain.ceiling, 0, 1);
+    const inBand = (b) => { const r = BANDS[b]; return r && frac >= r[0] && frac <= r[1]; };
+    const next = this.survey.pending('SKY')
+      .find((e) => canRead(this.ship, e) && (!e.band || inBand(e.band)));
+    if (next) {
+      this.gain(next.id);
+      this.skyClock = 0.42;
+    } else {
+      this.skyClock = 0.3;
+      // Tell the player where the remaining readings live.
+      const rest = this.survey.pending('SKY').filter((e) => canRead(this.ship, e));
+      if (rest.length && Math.random() < dt * 0.35) {
+        const bands = [...new Set(rest.map((e) => e.band).filter(Boolean))];
+        if (bands.length) this.hud.say(`READINGS PENDING IN ${bands.map((b) => BAND_LABEL[b]).join(' / ')}`, 2.4);
+      }
+    }
+  }
+
+  // Instrument deployment on the pad, one at a time.
+  collectLanded(dt) {
+    this.deployClock -= dt;
+    if (this.deployClock > 0) return;
+    const next = this.survey.pending('LANDED').find((e) => canRead(this.ship, e));
+    if (next) {
+      this.gain(next.id);
+      if (next.instrument === 'drill') this.impact += 0.6; // a core is a small wound
+      this.deployClock = 0.55;
+    }
+  }
+
+  onSiteScanned(site) {
+    for (const key of site.data) this.gain(`site_${key}`);
+    if (site.kind === 'colony') this.gain('lifeCall');
+    if (site.kind === 'ruin') this.gain('anomaly');
+    if (site.kind === 'crystal') this.gain('anomaly');
+    this.audio.chime(880);
+    this.hud.say(`${site.label} SURVEYED`, 2.4);
+  }
+
+  onLanded(harshness, vDown) {
+    this.stats.landings++;
+    this.audio.thud();
+    this.r.shake = 0.25 + harshness * 0.5;
+    this.hud.say(harshness < 0.05
+      ? `TOUCHDOWN — ${vDown.toFixed(2)} m/s. Barely a mark.`
+      : `TOUCHDOWN — ${vDown.toFixed(2)} m/s`, 3.4);
+    // The remaining FOOT work only becomes reachable once you are down.
+    if (this.survey.pending('FOOT').some((e) => canRead(this.ship, e))) {
+      setTimeout(() => this.state === 'flight' && this.hud.say('PRESS F TO DISEMBARK', 3), 3600);
+    }
+  }
+
+  onDestroyed(reason) {
+    this.stats.losses++;
+    this.audio.boom();
+    this.r.shake = 1.1;
+  }
+
+  onEvaLost() {
+    this.impact += 4;
+    this.hud.say('LIFE SUPPORT EXHAUSTED — AUTO-RECALL', 3);
+    this.endEva(true);
+  }
+
+  /* -------------------------------------------------------------- EVA --- */
+  startEva() {
+    const l = this.lander;
+    if (!l.landed) return;
+    const ex = new Explorer(this.flight, l.x + 12);
+    if (ex.strain() > 1.4) {
+      this.hud.say('SURFACE CONDITIONS EXCEED SUIT RATING — EVA REFUSED', 3.6);
+      this.audio.alarm();
+      return;
+    }
+    this.explorer = ex;
+    this.stats.eva++;
+    this.setState('eva');
+    this.hud.say('EVA — MIND WHERE YOU PUT YOUR FEET', 3.4);
+  }
+
+  endEva(forced = false) {
+    this.explorer = null;
+    this.setState('flight');
+    this.hud.hideEva();
+    if (!forced) this.hud.say('BACK ABOARD', 2.2);
+  }
+
+  /* ---------------------------------------------------------- departure -- */
+  depart() {
+    const s = this.survey;
+    const raw = s.credits();
+    const care = clamp(1 - this.impact / 160, 0.35, 1);
+    const bonus = s.progress > 0.85 ? Math.round(raw * 0.25) : 0;
+    const earned = Math.round(raw * care) + bonus;
+    this.ship.credits += earned;
+    this.stats.visited++;
+
+    const rec = {
+      seed: this.planet.seed,
+      name: this.planet.name,
+      designation: this.planet.designation,
+      cls: this.planet.body.cls,
+      sector: this.planet.coords.sector,
+      collected: s.count,
+      total: s.total,
+      impact: Math.round(this.impact),
+      life: this.planet.bio.present && this.planet.bio.tier !== 'DEEP SUBSURFACE',
+      anomaly: this.planet.anomaly?.label || null,
+      summary: this.planet.summary,
+    };
+    const old = this.catalog.findIndex((c) => c.seed === rec.seed);
+    if (old >= 0) { if (this.catalog[old].collected < rec.collected) this.catalog[old] = rec; }
+    else this.catalog.push(rec);
+
+    save(this);
+    this.hud.plate(this.ship);
+    this.setState('debrief');
+    this.showDebrief({ raw, care, bonus, earned });
+  }
+
+  /* -------------------------------------------------------- rendering --- */
+  render(dt) {
+    const r = this.r;
+    if (!this.planet) { this.renderIdle(); return; }
+    r.begin();
+    r.worldW = this.terrain.width;
+    r.drawSky(this.planet, this.terrain, this.t);
+    r.drawStars(this.planet, this.terrain, this.t);
+    r.drawClouds(this.planet, this.terrain, this.flight, this.t);
+    r.drawTerrain(this.terrain, this.planet, this.t);
+    r.drawWeather(this.planet, this.terrain, this.flight, this.t, dt);
+    if (this.state === 'flight' || this.state === 'lost') {
+      r.drawLandingZones(this.terrain, this.lander);
+      r.drawPrediction(this.lander, this.terrain, this.flight);
+    }
+    r.drawSites(this.terrain, this.t, this.explorer?.scanTarget || null);
+    if (this.explorer) r.drawBearings(this.bearings());
+    r.drawCreatures(this.terrain, this.planet, this.t);
+    r.drawLander(this.lander, this.terrain, this.t);
+    if (r.cam.z < 0.5 && !this.lander.dead) {
+      r.circle(r.sx(this.lander.x), r.sy(this.lander.y), 16 + Math.sin(this.t * 3) * 2,
+               'rgba(125,243,192,0.35)', 1, 0.8);
+    }
+    if (this.explorer) r.drawExplorer(this.explorer, this.terrain, this.t);
+    this.drawAltimeter();
+  }
+
+  // Where to walk next: the lander, and the nearest site still owing a reading.
+  bearings() {
+    const ex = this.explorer, t = this.terrain;
+    const out = [{ x: this.lander.x, label: 'LANDER', colour: INK,
+                   dist: wrapDelta(ex.x, this.lander.x, t.width) }];
+    let best = null, bestD = Infinity;
+    for (const s of t.sites) {
+      if (s.scanned) continue;
+      const d = wrapDelta(ex.x, s.x, t.width);
+      if (Math.abs(d) < Math.abs(bestD)) { bestD = d; best = s; }
+    }
+    if (best) out.push({ x: best.x, label: best.label, colour: WARN, dist: bestD });
+    return out;
+  }
+
+  // A vertical scale down the middle-left of the scene, marking the bands where
+  // sky readings can still be taken.
+  drawAltimeter() {
+    if (this.state !== 'flight' || this.lander.landed) return;
+    const r = this.r, t = this.terrain, l = this.lander;
+    const x = r.w * 0.5 - Math.min(r.w * 0.30, 300);
+    const top = r.h * 0.14, bot = r.h * 0.82;
+    const frac = clamp(l.altitude / t.ceiling, 0, 1);
+    r.line(x, top, x, bot, 'rgba(125,243,192,0.14)', 0.8, 0.8);
+    const pending = new Set(this.survey.pending('SKY').filter((e) => canRead(this.ship, e)).map((e) => e.band));
+    for (const key of ['exo', 'upper', 'mid', 'low']) {
+      const b = BANDS[key];
+      const y0 = lerp(bot, top, b[0]), y1 = lerp(bot, top, b[1]);
+      const active = pending.has(key);
+      r.line(x - 4, y0, x - 4, y1, active ? WARN : 'rgba(125,243,192,0.12)', active ? 1 : 0.8, active ? 0.5 : 0.7);
+      if (active) r.text(BAND_LABEL[key], x - 10, (y0 + y1) / 2, { size: 7.5, colour: WARN, align: 'right', alpha: 0.85 });
+    }
+    const y = lerp(bot, top, frac);
+    r.line(x - 9, y, x + 9, y, INK, 1.3, 1);
+    r.text(`${Math.round(l.altitude)} m`, x + 13, y, { size: 8, colour: INK, alpha: 0.8 });
+  }
+
+  renderIdle() {
+    const r = this.r;
+    r.begin();
+    const ctx = r.ctx;
+    ctx.fillStyle = '#020706';
+    ctx.fillRect(0, 0, r.w, r.h);
+    r.worldW = 1000;
+    r.cam.x = 0; r.cam.y = 0; r.cam.z = 1;
+    // A slow, empty starfield behind the menus.
+    if (!this._idleStars) {
+      this._idleStars = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), m: Math.random() }));
+    }
+    for (const s of this._idleStars) {
+      ctx.fillStyle = `rgba(180,230,215,${0.08 + s.m * 0.5})`;
+      ctx.fillRect(wrap(s.x * r.w + this.t * (2 + s.m * 5), r.w), s.y * r.h, 1, 1);
+    }
+    const cx = r.w * 0.5, cy = r.h * 0.5;
+    const rad = Math.min(r.w, r.h) * 0.26;
+    r.circle(cx, cy, rad, 'rgba(125,243,192,0.16)', 1, 1);
+    r.circle(cx, cy, rad * 0.62, 'rgba(125,243,192,0.10)', 1, 1);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.sin(this.t * 0.1) * 0.25);
+    ctx.scale(1, 0.28);
+    r.circle(0, 0, rad * 1.5, 'rgba(125,243,192,0.13)', 1, 1);
+    ctx.restore();
+  }
+
+  /* ---------------------------------------------------------- screens --- */
+  open(html, wire) {
+    document.body.classList.add('sheet-open');
+    document.body.classList.remove('alarm');
+    OVERLAY.hidden = false;
+    OVERLAY.innerHTML = `<div class="sheet">${html}</div>`;
+    wire?.(OVERLAY);
+    // Focus the primary action, not whatever button happens to come first in
+    // the markup — a focused row button in a table reads as a selection.
+    const target = OVERLAY.querySelector('.btnrow .btn:not([disabled])') ||
+                   OVERLAY.querySelector('.card:not([disabled])') ||
+                   OVERLAY.querySelector('button:not([disabled])');
+    target?.focus();
+  }
+  close() {
+    document.body.classList.remove('sheet-open');
+    OVERLAY.hidden = true;
+    OVERLAY.innerHTML = '';
+  }
+
+  showTitle() {
+    const seen = this.catalog.length;
+    this.open(`
+      <h1>EXOSPHERE<small>SURVEY LANDER · DEEP FIELD PROGRAMME</small></h1>
+      <p class="lede">You are the most travelled planetary scientist alive, and you are alone in a
+      very small ship. Fly the lander down through an unfamiliar atmosphere, read what you can from
+      the sky, set down gently if there is anywhere to set down, and walk out onto the surface to
+      find the rest. <em>Take everything you can measure and leave everything else exactly as
+      you found it.</em></p>
+      <div class="rule"></div>
+      <p class="lede">${seen ? `${seen} worlds logged · ${commas(this.stats.data)} readings banked · ${commas(this.ship.credits)} credits`
+        : 'Nothing logged yet. The nearest system is four days out.'}</p>
+      <div class="btnrow">
+        <button class="btn" data-a="go">${seen ? 'RESUME SURVEY' : 'BEGIN'}</button>
+        ${seen ? '<button class="btn ghost" data-a="log">FIELD CATALOGUE</button>' : ''}
+        ${seen ? '<button class="btn ghost" data-a="refit">REFIT</button>' : ''}
+        ${seen ? '<button class="btn ghost" data-a="wipe">ERASE LOG</button>' : ''}
+      </div>
+      <p class="lede" style="font-size:9.5px;color:var(--ink-3)">
+        <kbd>W</kbd> thrust · <kbd>A</kbd><kbd>D</kbd> rotate · <kbd>Q</kbd> auto-level ·
+        <kbd>F</kbd> disembark / board · <kbd>E</kbd> survey a site · <kbd>ESC</kbd> leave orbit
+      </p>`, (root) => {
+      root.onclick = (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (!a) return;
+        this.audio.init(); this.audio.resume();
+        if (a === 'go') this.showTransit();
+        if (a === 'log') this.showCatalog(() => this.showTitle());
+        if (a === 'refit') this.showRefit(() => this.showTitle());
+        if (a === 'wipe') { wipe(); location.reload(); }
+      };
+    });
+  }
+
+  // Three candidate systems within jump range. What you are told about each
+  // depends on how good your remote sensing is.
+  showTransit() {
+    this.setState('transit');
+    this.planet = null;
+    const reach = this.ship.level.range;
+    const pool = [];
+    for (let i = 0; i < 3 + reach; i++) pool.push(generatePlanet(`jump-${this.jump}-${i}`));
+    // A better drive reaches stranger places: prefer the unusual when you can.
+    pool.sort((a, b) => score(b) - score(a));
+    const picks = pool.slice(0, 3);
+    function score(p) {
+      return (p.anomaly ? 2 : 0) + (p.bio.present ? 1.4 : 0) + p.bio.habitability +
+             (p.landable ? 0.4 : 0) + Math.random() * 1.2;
+    }
+
+    const tier = stat(this.ship, 'imager');
+    const spec = stat(this.ship, 'spectro');
+    const cards = picks.map((p, i) => {
+      // Equilibrium temperature and the lander's own thrust-to-weight are both
+      // knowable from a distance, so they are offered at every instrument tier.
+      const tEq = p.climate.tEq;
+      const prelim = !p.body.hasSurface ? 'DEEP ENVELOPE — NO SURFACE'
+        : tEq > 1100 ? 'MOLTEN CANDIDATE'
+        : tEq > 400 ? 'HOT'
+        : tEq > 255 ? 'TEMPERATE ZONE'
+        : tEq > 150 ? 'COLD'
+        : 'CRYOGENIC';
+      const twr = stat(this.ship, 'thrust') / p.body.gravity;
+      const rows = [
+        ['PRELIM', prelim],
+        ['CLASS', p.body.cls],
+        ['PRIMARY', p.star.rogue ? 'NONE' : `${p.star.type} · ${p.star.name}`],
+        ['RADIUS', `${sig(p.body.radius, 3)} R⊕`],
+        ['GRAVITY', `${p.body.gravity.toFixed(1)} m/s²`],
+        ['LANDER T/W', `${twr.toFixed(2)}${twr < 1.15 ? ' — MARGINAL' : ''}`],
+      ];
+      if (tier >= 2) rows.push(['EST. TEMP', `${p.climate.tSurf.toFixed(0)} K`],
+                               ['PRESSURE', `${sig(p.atmo.pressure, 2)} bar`]);
+      if (tier >= 3) rows.push(['HYDROSPHERE', p.hydro.solvent]);
+      if (spec >= 2 && p.bio.disequilibrium > 0.15) rows.push(['DISEQUILIBRIUM', p.bio.disequilibrium.toFixed(2)]);
+      const feasible = twr > 1.12;
+      const tags = [];
+      if (!p.landable) tags.push('<span class="tag">NO SURFACE</span>');
+      else if (!feasible) tags.push('<span class="tag">HEAVY</span>');
+      if (tier >= 2 && p.atmo.pressure > stat(this.ship, 'hull')) tags.push('<span class="tag">DEEP ATM</span>');
+      if (spec >= 2 && p.bio.confidence > 0.4) tags.push('<span class="tag bio">SIGNAL</span>');
+      if (tier >= 3 && p.anomaly) tags.push('<span class="tag odd">ANOMALY</span>');
+      const known = this.catalog.find((c) => c.seed === p.seed);
+      return `<button class="card" data-i="${i}">
+        ${tags.join('')}
+        <h3>${p.name.toUpperCase()}</h3>
+        <div class="sub">${p.designation} · ${p.coords.sector} · ${commas(p.coords.parsecs)} pc</div>
+        <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+        ${known ? `<div class="sub" style="margin-top:.6em">PREVIOUSLY LOGGED ${known.collected}/${known.total}</div>` : ''}
+      </button>`;
+    }).join('');
+
+    this.open(`
+      <h1 style="font-size:clamp(16px,2.6vmin,26px)">SELECT DESTINATION<small>JUMP ${this.jump + 1} · RANGE ${stat(this.ship, 'range')} LY · ${commas(this.ship.credits)} CREDITS</small></h1>
+      <div class="cards">${cards}</div>
+      <div class="btnrow">
+        <button class="btn ghost" data-a="refit">REFIT LANDER</button>
+        <button class="btn ghost" data-a="log">FIELD CATALOGUE</button>
+        <button class="btn ghost" data-a="reroll">SCAN AGAIN</button>
+      </div>`, (root) => {
+      root.onclick = (e) => {
+        const card = e.target.closest('[data-i]');
+        if (card) {
+          this.jump++;
+          save(this);
+          this.close();
+          this.enterPlanet(picks[+card.dataset.i].seed);
+          return;
+        }
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'refit') this.showRefit(() => this.showTransit());
+        if (a === 'log') this.showCatalog(() => this.showTransit());
+        if (a === 'reroll') { this.jump++; this.showTransit(); }
+      };
+    });
+  }
+
+  showDebrief({ raw, care, bonus, earned }) {
+    const p = this.planet, s = this.survey;
+    const groups = [...s.grouped().entries()].map(([name, list]) => {
+      const rows = list.map((e) => {
+        const got = s.has(e.id);
+        return `<div class="row${got ? '' : ' locked'}"><span class="k">${e.label}</span><span class="v">${got ? e.value : '—'}</span></div>` +
+               (got && e.note ? `<div class="note">${e.note}</div>` : '');
+      }).join('');
+      return `<div class="grp"><h3>${name} · ${list.filter((e) => s.has(e.id)).length}/${list.length}</h3>${rows}</div>`;
+    }).join('');
+
+    const rating = this.impact < 2 ? 'NON-INVASIVE' : this.impact < 12 ? 'MINIMAL TRACE'
+      : this.impact < 35 ? 'INTRUSIVE' : this.impact < 70 ? 'DAMAGING' : 'DESTRUCTIVE';
+
+    this.open(`
+      <h1 style="font-size:clamp(18px,3vmin,32px)">${p.name.toUpperCase()}<small>${p.designation} · ${p.coords.sector} · SURVEY CLOSED</small></h1>
+      <p class="lede">${fieldNote(p, s)}</p>
+      <div class="rule"></div>
+      <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+        <div class="card" style="cursor:default"><h3>${s.count}/${s.total}</h3><div class="sub">READINGS</div></div>
+        <div class="card" style="cursor:default"><h3>${commas(raw)}</h3><div class="sub">RAW VALUE</div></div>
+        <div class="card" style="cursor:default"><h3>${rating}</h3><div class="sub">DISTURBANCE ${Math.round(this.impact)}%  ·  ×${care.toFixed(2)}</div></div>
+        <div class="card" style="cursor:default"><h3>+${commas(earned)}</h3><div class="sub">CREDITED${bonus ? ` · +${bonus} COMPLETION` : ''}</div></div>
+      </div>
+      <div class="scrollbox" style="padding:.9em"><div class="groupgrid">${groups}</div></div>
+      <div class="btnrow">
+        <button class="btn" data-a="next">NEXT SYSTEM</button>
+        <button class="btn ghost" data-a="refit">REFIT</button>
+        <button class="btn ghost" data-a="again">RETURN TO SURFACE</button>
+      </div>`, (root) => {
+      root.onclick = (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'next') { this.close(); this.showTransit(); }
+        if (a === 'refit') this.showRefit(() => this.showDebrief({ raw, care, bonus, earned }));
+        if (a === 'again') { this.close(); this.enterPlanet(p.seed); }
+      };
+    });
+  }
+
+  showLost() {
+    const l = this.lander;
+    this.open(`
+      <h1 style="font-size:clamp(18px,3vmin,32px);color:var(--alarm)">LANDER LOST<small>${l.deadReason}</small></h1>
+      <p class="lede">The telemetry stops. Somewhere below, a small amount of metal that did not
+      belong here is now part of the geology. ${this.survey.count} readings were relayed before the
+      link dropped — those are yours. The programme will cut another hull.</p>
+      <div class="btnrow">
+        <button class="btn" data-a="retry">DEPLOY REPLACEMENT</button>
+        <button class="btn ghost" data-a="bank">CLOSE SURVEY</button>
+      </div>`, (root) => {
+      root.onclick = (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'retry') {
+          this.close();
+          this.lander = new Lander(this.flight);
+          this.r.cam.z = 0.2;
+          this.setState('flight');
+          this.hud.say('REPLACEMENT LANDER ON APPROACH', 3);
+        }
+        if (a === 'bank') { this.close(); this.depart(); }
+      };
+    });
+  }
+
+  showRefit(back) {
+    const ship = this.ship;
+    const rows = Object.entries(UPGRADES).map(([key, u]) => {
+      const lv = ship.level[key], top = u.levels.length - 1;
+      const cost = costOf(ship, key);
+      const afford = cost <= ship.credits;
+      const pips = u.levels.map((_, i) => `<span class="pip${i <= lv ? ' on' : ''}"></span>`).join('');
+      return `<div class="up${lv >= top ? ' max' : ''}">
+        <div>
+          <h4>${u.label} · ${u.levels[lv]} ${u.unit}</h4>
+          <p>${u.desc}</p>
+          <div class="pips">${pips}</div>
+        </div>
+        <button class="btn ${afford && lv < top ? '' : 'ghost'}" data-u="${key}" ${lv >= top || !afford ? 'disabled' : ''}>
+          ${lv >= top ? 'MAX' : `${commas(cost)} CR → ${u.levels[lv + 1]}`}
+        </button>
+      </div>`;
+    }).join('');
+    this.open(`
+      <h1 style="font-size:clamp(16px,2.6vmin,26px)">REFIT<small>${commas(ship.credits)} CREDITS AVAILABLE</small></h1>
+      <p class="lede">Everything here either widens the envelope you can survive or widens the set of
+      things you can measure. None of it makes you better at breaking a planet.</p>
+      <div class="scrollbox" style="padding:.8em;display:grid;gap:.6em">${rows}</div>
+      <div class="btnrow"><button class="btn" data-a="back">DONE</button></div>`, (root) => {
+      root.onclick = (e) => {
+        const key = e.target.closest('[data-u]')?.dataset.u;
+        if (key) {
+          const cost = costOf(ship, key);
+          if (cost <= ship.credits) {
+            ship.credits -= cost;
+            ship.level[key]++;
+            this.audio.chime(440);
+            save(this);
+            this.hud.plate(ship);
+            this.showRefit(back);
+          }
+          return;
+        }
+        if (e.target.closest('[data-a="back"]')) { this.close(); back(); }
+      };
+    });
+  }
+
+  showCatalog(back) {
+    const list = [...this.catalog].reverse();
+    const body = list.length ? list.map((c) => `<tr>
+        <td>${c.name.toUpperCase()}</td><td>${c.designation}</td><td>${c.cls}</td>
+        <td>${c.sector}</td>
+        <td class="n">${c.collected}/${c.total}</td>
+        <td class="n">${c.impact}%</td>
+        <td>${c.life ? 'INHABITED' : ''}${c.anomaly ? (c.life ? ' · ' : '') + c.anomaly : ''}</td>
+        <td><button class="btn ghost" style="padding:.15em .7em;font-size:8px" data-seed="${c.seed}">RETURN</button></td>
+      </tr>`).join('') : '<tr><td colspan="8">No worlds logged.</td></tr>';
+    this.open(`
+      <h1 style="font-size:clamp(16px,2.6vmin,26px)">FIELD CATALOGUE<small>${this.catalog.length} WORLDS · ${commas(this.stats.data)} READINGS · ${this.stats.landings} LANDINGS · ${this.stats.losses} LANDERS LOST</small></h1>
+      <div class="scrollbox"><table class="log">
+        <thead><tr><th>BODY</th><th>DESIGNATION</th><th>CLASS</th><th>SECTOR</th><th>SURVEY</th><th>IMPACT</th><th>NOTES</th><th></th></tr></thead>
+        <tbody>${body}</tbody></table></div>
+      <div class="btnrow"><button class="btn" data-a="back">CLOSE</button></div>`, (root) => {
+      root.onclick = (e) => {
+        const seed = e.target.closest('[data-seed]')?.dataset.seed;
+        if (seed) { this.close(); this.enterPlanet(seed); return; }
+        if (e.target.closest('[data-a="back"]')) { this.close(); back(); }
+      };
+    });
+  }
+}
+
+/* ------------------------------------------------------------ narration -- */
+// A short field note in the voice of someone who does this for a living.
+function fieldNote(p, s) {
+  const bits = [];
+  const T = p.climate.tSurf;
+  bits.push(`${p.name} is ${p.summary}.`);
+
+  if (s.has('gravity')) {
+    bits.push(`Gravity here is ${(p.body.gravity / 9.80665).toFixed(2)} times what you grew up with, and the ${p.body.cls.toLowerCase()} interior explains most of it.`);
+  }
+  if (s.has('pressure') && p.atmo.pressure > 1e-4) {
+    const top = Object.keys(p.atmo.gases).sort((a, b) => p.atmo.gases[b] - p.atmo.gases[a])[0];
+    const named = s.has(`gas_${top}`)
+      ? `The air is ${(p.atmo.gases[top] * 100).toFixed(0)}% ${top} at ${sig(p.atmo.pressure, 2)} bar`
+      : `The column reads ${sig(p.atmo.pressure, 2)} bar, composition only partly resolved`;
+    bits.push(s.has('greenhouse')
+      ? `${named}, and it holds the surface at ${T.toFixed(0)} K — ${p.climate.greenhouse.toFixed(0)} K of that is greenhouse, not sunlight.`
+      : `${named}.`);
+  } else if (p.atmo.pressure <= 1e-4) {
+    bits.push('There is effectively no atmosphere; whatever this world outgassed, it lost.');
+  }
+  if (s.has('dh') && p.atmo.isotopes.d_h > 8) {
+    bits.push(`Deuterium is enriched ${p.atmo.isotopes.d_h.toFixed(0)}-fold. There was a great deal more water here once.`);
+  }
+  if (s.has('magnetic')) {
+    bits.push(p.interior.dynamo
+      ? 'A working dynamo still turns down there.'
+      : 'No global field. The solar wind has had free access to the top of the atmosphere for a long time.');
+  }
+  if (p.hydro.vents && s.has('vents')) {
+    bits.push('Vents on the floor of that ocean are pouring out chemical energy that owes nothing at all to the star.');
+  }
+  if (p.bio.present && p.bio.tier !== 'DEEP SUBSURFACE') {
+    bits.push(s.has('lifeCall')
+      ? `It is inhabited — ${p.bio.tier.toLowerCase()}, confirmed on the ground, and left where it was.`
+      : 'Something in the chemistry insists on life, but nothing was confirmed in person this time.');
+  } else if (p.bio.habitability > 0.55) {
+    bits.push('Habitable, as far as anyone can measure habitable, and as far as I can tell entirely empty. That is not a failure. That is a result.');
+  }
+  if (p.anomaly && s.has('anomaly')) bits.push(p.anomaly.desc);
+  return bits.join(' ');
+}

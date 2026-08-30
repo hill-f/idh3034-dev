@@ -1,0 +1,27 @@
+{
+  "name": "exosphere",
+  "version": "1.0.0",
+  "description": "A lunar-lander survey game about visiting invented planets and working out what they are.",
+  "scripts": {
+    "start": "node serve.js",
+    "test": "node test/invariants.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hill-f/idh3034-dev.git"
+  },
+  "keywords": [
+    "game",
+    "lunar-lander",
+    "procedural-generation",
+    "canvas",
+    "planetology"
+  ],
+  "author": "",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/hill-f/idh3034-dev/issues"
+  },
+  "homepage": "https://github.com/hill-f/idh3034-dev#readme",
+  "type": "module"
+}
