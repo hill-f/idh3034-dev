@@ -19,7 +19,7 @@ export class Hud {
       tdn: $('v-tdn'), burn: $('v-burn'), retro: $('v-retro'),
       eva: $('p-eva'), o2: $('b-o2'), o2V: $('v-o2'), strain: $('b-strain'),
       strainV: $('v-strain'), suit: $('v-suit'), toship: $('v-toship'),
-      margin: $('v-margin'),
+      margin: $('v-margin'), jet: $('b-jet'), jetV: $('v-jet'), integ: $('v-integ'),
       env: $('env'), sci: $('sci'), sciCount: $('sci-count'), todo: $('todo'),
       impact: $('b-impact'), impactV: $('v-impact'), impactNote: $('impact-note'),
       warns: $('warns'), hints: $('hints'), ticker: $('ticker'), tickerText: $('ticker-text'),
@@ -111,7 +111,16 @@ export class Hud {
              ex.recharging ? 'good' : o2 < 0.25 ? 'alarm' : '');
     const st = clamp(ex.strain(), 0, 1);
     this.bar(e.strain, e.strainV, st, `${Math.round(st * 100)}%`, st > 0.7 ? 'alarm' : 'warn');
+    this.bar(e.jet, e.jetV, ex.jetFuel, `${Math.round(ex.jetFuel * 100)}%`,
+             ex.jetFuel < 0.2 ? 'warn' : '');
     e.suit.textContent = String(ex.suit);
+    // Integrity is what falls take out of the suit; below about a third the
+    // walk home is the only sensible plan left.
+    const integ = clamp(1 - ex.damage / 1.4, 0, 1);
+    const iTxt = `${Math.round(integ * 100)}%`;
+    if (e.integ.textContent !== iTxt) e.integ.textContent = iTxt;
+    const iCls = integ < 0.35 ? 'bad' : integ < 0.8 ? 'warn' : '';
+    if (e.integ._c !== iCls) { e.integ.className = `val ${iCls}`; e.integ._c = iCls; }
     e.toship.textContent = `${Math.round(distToShip)} m`;
     const m = ex.margin ?? 999;
     const txt = ex.recharging ? 'RECHARGING' : m > 900 ? '—' : `${Math.max(0, Math.round(m))} s`;

@@ -43,8 +43,14 @@ bands, picking ground, touching down, going outside, surveying a site and
 approaching life without scattering it. Nothing blocks input: if you already
 know how to fly a lander, fly it and the prompts retire themselves.
 
+The training body also enters over the kindest ground on the world, with no
+sideways rate to fight and no terracing under it. Finding somewhere to set down
+is the job everywhere else; it is not the lesson of a first descent.
+
 It pays a flat stipend and never enters the field catalogue. You can re-run it
-from the title screen at any time.
+from the title screen at any time. **NEW SURVEY**, also on the title screen,
+throws everything away — catalogue, credits, refits and the training flag — and
+asks once before it does.
 
 ## Display
 
@@ -75,16 +81,17 @@ id selector can resurrect it.
 
 | | |
 |---|---|
-| `W` / `↑` / `Space` | main engine |
+| `W` / `↑` / `Space` | main engine — on foot, tap to jump and hold to keep flying |
+| `Shift` + `W` | vernier throttle — a third of the power, for trimming a descent |
 | `A` `D` / `←` `→` | rotate |
 | `Shift` + `A` `D` | lateral thrusters — slide sideways, staying upright |
 | `S` / `↓` | fire the retro pack, if one is fitted |
 | `Q` | auto-level |
 | `F` | disembark / board the lander |
 | `E` | survey the site you are standing at (hold) |
-| `Esc` | pause menu — resume, leave the planet, refit, catalogue, display |
+| `Esc` | pause menu — resume, leave the planet, catalogue, display |
 | `[` `]` | screen brightness |
-| `U` / `C` | refit / field catalogue |
+| `U` / `C` | refit (between visits) / field catalogue |
 | `M` | mute |
 
 Approach living things **slowly**. Walking into them scatters them and costs you
@@ -123,7 +130,18 @@ the record.
    read at human scale, and metre-scale features that were below the sampling
    rate from the air — boulders, spires, pressure ridges, fissures — become
    things to climb over, jump across and fall into. The suit's pack is what
-   makes a jump go as high as it does; you can see it fire.
+   makes a jump go as high as it does, and holding the key keeps it firing while
+   there is charge in it — enough to cross a chasm rather than merely survive
+   the edge of one. Held down close to the ground it scours the surface, and
+   that goes on the disturbance figure; over standing growth it goes on harder.
+   Ground steeper than the suit's footing turns you back until you fit a
+   **climbing rig**, and a fall the legs cannot absorb tears the suit: integrity
+   is on the EVA panel, a damaged suit leaks life support for the rest of the
+   walk, and enough of it ends the walk.
+   Some worlds are cliffs rather than hills — young, faulted, barely eroded
+   ground that terraces into benches and risers instead of rolling. On the ones
+   with air, water and life there are forests to walk through, which are also
+   the last places you want to put an exhaust plume.
 5. **Watch your margin.** Life support drains faster the more hostile the world,
    and the panel quotes the seconds of slack you have left once the walk home is
    paid for. It starts asking you to turn back with enough margin that noticing,
@@ -135,7 +153,8 @@ the record.
 6. **Leave.** Climb back to the top of the atmosphere, or open the `Esc` menu and
    choose to leave — the ship then flies itself out, because closing a survey
    from a menu should still be a blast off. It uses real propellant: with an empty tank the lander is abandoned and
-   the orbiter comes for you instead. The debrief pays out on what you
+   the orbiter comes for you instead. Refits happen between visits, at the bench
+   on the orbiter — not on someone else's ground. The debrief pays out on what you
    collected, scaled by how little damage you did.
 
 ## Sound

@@ -54,9 +54,13 @@ export class Lander {
   constructor(flight) {
     this.f = flight;
     const t = flight.t;
-    this.x = flight.t.width * Math.random();
+    // Real worlds drop you somewhere arbitrary and finding a site is the job.
+    // The training descent is not the place to learn that lesson, so it enters
+    // over the kindest ground on the world and with no sideways rate to fight.
+    const training = !!flight.p.synthetic;
+    this.x = training ? t.kindestGround() : t.width * Math.random();
     this.y = t.ceiling;
-    this.vx = (Math.random() - 0.5) * 8;
+    this.vx = training ? 0 : (Math.random() - 0.5) * 8;
     this.vy = -14;
     this.angle = 0;
     this.angVel = 0;
@@ -146,7 +150,13 @@ export class Lander {
     if (input.hit('brake')) this.fireRetro();
     this.retroFlash = Math.max(0, this.retroFlash - dt);
 
-    const wantThrottle = (this.auto || input.held('thrust')) && this.fuel > 0 ? 1 : 0;
+    // Holding strafe with thrust runs the engine on its vernier setting: a third
+    // of the power, for trimming a descent rather than arresting one. It shares
+    // the modifier with the lateral thrusters because that is the hand position
+    // you are already in on final approach.
+    this.vernier = this.strafing && input.held('thrust');
+    const ceiling = this.vernier ? 0.34 : 1;
+    const wantThrottle = (this.auto || input.held('thrust')) && this.fuel > 0 ? ceiling : 0;
     // Asymmetric ramp: spools up fast, tails off a touch slower, so a tap of
     // thrust still gives a crisp, readable impulse.
     this.throttle = approach(this.throttle, wantThrottle, wantThrottle ? 26 : 17, dt);
@@ -399,6 +409,9 @@ export class Explorer {
     this.jetting = 0;          // seconds of suit-thruster burn remaining
     this.jetFuel = 1;          // 0..1, refills on the ground
     this.umbilical = stat(flight.ship, 'umbilical');
+    this.maxGrade = stat(flight.ship, 'climb');
+    this.damage = 0;              // suit wear from falls, 0..1.4
+    this.grade = 0;
     this.warnings = [];
     this.dead = false;
     this.dust = [];
@@ -425,7 +438,8 @@ export class Explorer {
       : p.atmo.pressure < 0.005 ? 0.18 : 0;
     const rad = Math.max(0, p.hazards.radiation - 0.15 * this.suit) / (2.4 + this.suit);
     const corr = p.hazards.corrosive ? 0.22 / this.suit : 0;
-    return clamp(thermal + press + rad + corr, 0, 4);
+    // A torn suit is an environment of its own.
+    return clamp(thermal + press + rad + corr + this.damage * 0.7, 0, 4);
   }
 
   update(dt, input, game) {
@@ -442,33 +456,47 @@ export class Explorer {
     this.vx = approach(this.vx, target, this.onGround ? (ax ? 20 : 15) : 3.4, dt);
 
     this.coyote = this.onGround ? 0.11 : this.coyote - dt;
-    if (input.hit('thrust') && this.coyote > 0 && this.jetFuel > 0.35) {
-      // A kick off the legs, then the suit pack does the rest. The height is
-      // roughly constant across gravities, and the pack is why.
+    if (input.hit('thrust') && this.coyote > 0 && this.jetFuel > 0.2) {
+      // A kick off the legs, then the suit pack does the rest.
       const target = clamp(1.6 * Math.pow(9.8 / g, 0.35), 0.7, 6);
       this.vy = Math.sqrt(2 * g * target * 0.4);
-      this.jetting = 0.5;
-      this.jetFuel = Math.max(0, this.jetFuel - 0.45);
+      this.jetting = 0.28;
+      this.jetFuel = Math.max(0, this.jetFuel - 0.18);
       this.onGround = false; this.coyote = 0;
       game?.onJump?.(this);
     }
-    if (this.jetting > 0) {
-      // Held only while rising: the pack trims a jump, it does not fly.
-      this.jetting = Math.max(0, this.jetting - dt);
-      if (this.vy > 0) this.vy += g * 1.15 * dt;
+    // Keep holding and the pack keeps pushing, for as long as there is charge in
+    // it. That is what makes broken ground crossable rather than merely survivable.
+    const sustaining = !this.onGround && input.held('thrust') && this.jetFuel > 0;
+    if (sustaining) {
+      this.jetting = Math.max(this.jetting, 0.12);
+      this.jetFuel = Math.max(0, this.jetFuel - dt * 0.42);
+      this.vy += g * 1.35 * dt;
+      this.thrustingLow = this.y - f.t.surfaceAt(this.x) < 14;
+    } else {
+      this.thrustingLow = false;
     }
-    this.jetFuel = Math.min(1, this.jetFuel + dt * (this.onGround ? 0.75 : 0.12));
+    this.jetting = Math.max(0, this.jetting - dt);
+    this.jetFuel = Math.min(1, this.jetFuel + dt * (this.onGround ? 0.55 : 0.05));
     if (!this.onGround) this.vy -= g * dt;
 
-    // Anything more than a long stride higher has to be jumped, not walked
-    // through. Fissure walls and boulders become obstacles this way.
+    // Ground steeper than the rig can take turns you back, and everything short
+    // of that costs you speed. Without a climbing rig a scree slope is the limit.
     const nextX = wrap(this.x + this.vx * dt, f.t.width);
     const standing = f.t.surfaceAt(this.x);
     const ahead = f.t.surfaceAt(nextX);
-    if (this.onGround && ahead - standing > 0.7) {
+    const run = Math.abs(this.vx * dt) || 1e-6;
+    const grade = (ahead - standing) / run;          // rise over run, uphill positive
+    this.grade = this.onGround ? grade : 0;
+    if (this.onGround && grade > this.maxGrade) {
       this.vx = 0;
-      this.blocked = 0.25;
+      this.blocked = 0.3;
     } else {
+      // Uphill within the limit still slows you down, steeply so near the limit.
+      if (this.onGround && grade > 0.15) {
+        const toll = clamp(grade / Math.max(this.maxGrade, 0.01), 0, 1);
+        this.vx *= 1 - 0.55 * toll * toll;
+      }
       this.x = nextX;
       this.blocked = Math.max(0, (this.blocked || 0) - dt);
     }
@@ -476,12 +504,20 @@ export class Explorer {
 
     const ground = f.t.surfaceAt(this.x);
     if (this.y <= ground) {
-      if (!this.onGround && this.vy < -Math.max(14, 9 * Math.sqrt(g))) {
-        // A hard fall costs suit margin, not a life.
-        this.oxygen -= 18;
+      // Landing hard hurts the suit, and a damaged suit leaks life support for
+      // the rest of the walk. Enough of it and you are going home.
+      const safe = Math.max(9, 6.5 * Math.sqrt(g)) * (0.8 + this.suit * 0.2);
+      const hit = -this.vy;
+      if (!this.onGround && hit > safe) {
+        const over = (hit - safe) / safe;
+        this.damage = clamp(this.damage + over * 0.55, 0, 1.4);
+        this.oxygen -= 6 + over * 22;
+        this.hurtFlash = 0.6;
+        game?.onFall?.(this, hit, over);
       }
       this.y = ground; this.vy = 0; this.onGround = true;
     } else if (this.y > ground + 0.4) this.onGround = false;
+    this.hurtFlash = Math.max(0, (this.hurtFlash || 0) - dt);
 
     // With the umbilical fitted, standing at the lander recharges the suit from
     // the ship, so a survey becomes a series of trips out rather than one run.
@@ -531,6 +567,9 @@ export class Explorer {
     else if (s > 0.3) w.push({ t: 'SUIT UNDER LOAD', s: 1 });
     if (p.hazards.radiation > 0.4 * this.suit) w.push({ t: `RADIATION ${p.hazards.radiation.toFixed(2)} Sv/yr`, s: p.hazards.radiation > 1.6 * this.suit ? 2 : 1 });
     if (p.hazards.corrosive) w.push({ t: 'CORROSIVE ATMOSPHERE', s: 1 });
+    if (this.damage > 0.7) w.push({ t: `SUIT BREACH — ${(this.damage * 100).toFixed(0)}%`, s: 2 });
+    else if (this.damage > 0.15) w.push({ t: `SUIT DAMAGE ${(this.damage * 100).toFixed(0)}%`, s: 1 });
+    if (this.blocked > 0) w.push({ t: 'TOO STEEP TO CLIMB', s: 1 });
     const frac = this.oxygen / this.oxygenMax;
     if (frac < 0.12) w.push({ t: 'LIFE SUPPORT CRITICAL', s: 2 });
     else if (frac < 0.3) w.push({ t: 'LIFE SUPPORT RESERVE', s: 1 });

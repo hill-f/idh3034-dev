@@ -233,8 +233,11 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
     for (const s of this._stars) {
-      const px = wrap(s.x * this.w - this.cam.x * this.cam.z * 0.04, this.w);
-      const py = s.y * this.h * 0.85 - this.cam.y * this.cam.z * 0.012;
+      // Parallax in screen terms, not world terms. Multiplying by the zoom made
+      // the sky slide about whenever the camera crested a rise or the scale
+      // changed, which on foot reads as the whole sky moving with you.
+      const px = wrap(s.x * this.w - this.cam.x * 0.03, this.w);
+      const py = s.y * this.h * 0.85 - this.cam.y * 0.008;
       if (py < -10 || py > this.h) continue;
       const tw = 0.62 + 0.38 * Math.sin(t * 1.7 + s.p);
       const yy = wrap(py, this.h * 1.2);
@@ -253,8 +256,8 @@ export class Renderer {
     // The primary, its glare, and any moons.
     if (!planet.star.rogue) {
       const ang = t * 0.02 + 1.1;
-      const sxp = wrap(this.w * 0.5 + Math.cos(ang) * this.w * 0.62 - this.cam.x * this.cam.z * 0.02, this.w * 1.4) - this.w * 0.2;
-      const syp = this.h * 0.18 - Math.sin(ang) * this.h * 0.1 - this.cam.y * this.cam.z * 0.01;
+      const sxp = wrap(this.w * 0.5 + Math.cos(ang) * this.w * 0.62 - this.cam.x * 0.015, this.w * 1.4) - this.w * 0.2;
+      const syp = this.h * 0.18 - Math.sin(ang) * this.h * 0.1 - this.cam.y * 0.006;
       const r = clamp(6 + planet.star.radius * 3 / Math.max(planet.orbit.a, 0.02), 4, 42);
       const gr = ctx.createRadialGradient(sxp, syp, 0, sxp, syp, r * 6);
       gr.addColorStop(0, planet.star.colour);
@@ -267,8 +270,8 @@ export class Renderer {
     }
     planet.moons.slice(0, 3).forEach((m, i) => {
       const ang = t * (0.05 / (i + 1)) + i * 2.1;
-      const mx = wrap(this.w * 0.5 + Math.cos(ang) * this.w * 0.5 - this.cam.x * this.cam.z * 0.03, this.w);
-      const my = this.h * (0.12 + i * 0.07) - this.cam.y * this.cam.z * 0.014;
+      const mx = wrap(this.w * 0.5 + Math.cos(ang) * this.w * 0.5 - this.cam.x * 0.022, this.w);
+      const my = this.h * (0.12 + i * 0.07) - this.cam.y * 0.010;
       const r = clamp(m.radius / 900, 2.5, 22);
       ctx.globalAlpha = clarity * 0.8;
       this.circle(mx, my, r, 'rgba(190,220,230,0.9)', 1, 0.7);
@@ -711,6 +714,65 @@ export class Renderer {
     ctx.restore();
   }
 
+  // Standing vegetation. Drawn before the ground props so a stand of trees sits
+  // behind the boulders at its feet, and culled hard because a lush world can
+  // carry several hundred of them.
+  drawFlora(terrain, planet, t) {
+    const flora = terrain.flora;
+    if (!flora || !flora.length) return;
+    const ctx = this.ctx;
+    const M = this.cam.z;
+    const half = this.w / 2 / M;
+    const sway = Math.sin(t * 0.7) * 0.5 + Math.sin(t * 1.9) * 0.2;
+    const wind = clamp(planet.weather.wind / 60, 0, 1);
+    for (const f of flora) {
+      const dx = wrapDelta(this.cam.x, f.x, terrain.width);
+      if (Math.abs(dx) > half + f.hgt) continue;
+      const hPix = f.hgt * M;
+      if (hPix < 3) continue;
+      const px = this.sx(f.x);
+      const base = this.sy(terrain.heightAt(f.x));
+      const lean = sway * wind * hPix * 0.10 * (0.5 + f.seed);
+      const top = base - hPix;
+      const wPix = Math.max(1, f.w * M);
+      const col = `hsl(${f.hue},52%,${58 + f.seed * 10}%)`;
+      this.glow(() => {
+        ctx.beginPath();
+        if (f.form === 'spire') {
+          ctx.moveTo(px, base);
+          ctx.lineTo(px + lean, top);
+        } else if (f.form === 'frond') {
+          ctx.moveTo(px, base);
+          ctx.quadraticCurveTo(px + lean * 0.4, base - hPix * 0.6, px + lean, top);
+          for (let k = -2; k <= 2; k++) {
+            if (!k) continue;
+            ctx.moveTo(px + lean, top);
+            ctx.quadraticCurveTo(px + lean + k * hPix * 0.16, top + hPix * 0.10,
+                                 px + lean + k * hPix * 0.30, top + hPix * 0.34);
+          }
+        } else if (f.form === 'crown') {
+          ctx.moveTo(px, base);
+          ctx.lineTo(px + lean * 0.7, base - hPix * 0.62);
+          ctx.moveTo(px + lean * 0.7 - hPix * 0.28, base - hPix * 0.62);
+          ctx.quadraticCurveTo(px + lean, top - hPix * 0.10,
+                               px + lean * 0.7 + hPix * 0.28, base - hPix * 0.62);
+        } else {
+          // column: a trunk with a few tiers of branches
+          ctx.moveTo(px, base);
+          ctx.lineTo(px + lean, top);
+          for (let k = 1; k <= 3; k++) {
+            const y = base - hPix * (0.35 + k * 0.18);
+            const r = hPix * (0.24 - k * 0.05);
+            ctx.moveTo(px + lean * (k / 3) - r, y + r * 0.4);
+            ctx.lineTo(px + lean * (k / 3), y);
+            ctx.lineTo(px + lean * (k / 3) + r, y + r * 0.4);
+          }
+        }
+        ctx.stroke();
+      }, col, clamp(wPix * 0.7, 0.7, 2.4), 0.9);
+    }
+  }
+
   drawSites(terrain, t, near) {
     const ctx = this.ctx;
     // Below this scale the glyphs are unreadable specks, so they fade out.
@@ -929,6 +991,21 @@ export class Renderer {
       ctx.lineTo(bw * 0.34, bodyBase);
       ctx.stroke();
     }, col, 1.2, 0.85);
+
+    // Lateral thrusters: gas leaving the side opposite the direction of travel.
+    if (l.lateral) {
+      const side = -Math.sign(l.lateral);
+      const plume = (1.0 + Math.random() * 0.7) * M;
+      const py2 = bodyBase + (bodyTop - bodyBase) * 0.35;
+      this.glow(() => {
+        ctx.beginPath();
+        for (const k of [-0.35, 0.35]) {
+          ctx.moveTo(side * bw, py2 + k * bw);
+          ctx.lineTo(side * (bw + plume), py2 + k * bw * 1.9);
+        }
+        ctx.stroke();
+      }, '#eafff7', 1.3, 0.9);
+    }
 
     // Retro pack: a bright ring of gas leaving in every direction at once.
     if (l.retroFlash > 0) {

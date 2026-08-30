@@ -40,6 +40,12 @@ export const UPGRADES = {
           'Turns one timed walk into a series of trips outward.',
     levels: [0, 1, 2], cost: [0, 240, 640],
   },
+  climb: {
+    label: 'CLIMBING RIG', unit: 'grade',
+    desc: 'Crampons and a powered assist. Sets the steepest ground you can walk up; ' +
+          'without it anything worse than a scree slope turns you back.',
+    levels: [0.55, 0.95, 1.6, 2.6], cost: [0, 260, 620, 1400],
+  },
   suit: {
     label: 'EVA SUIT', unit: 'index',
     desc: 'Thermal, pressure and radiation tolerance on foot, and time outside.',

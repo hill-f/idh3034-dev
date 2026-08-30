@@ -66,6 +66,7 @@ export class Game {
     this._toldAbout = new Set();
     this.landingSite = null;
     this.landingClass = null;
+    this._washedFlora = false;
     this.abandoned = false;
     this.wrecked = 0;
     this.evaLocked = false;
@@ -170,7 +171,7 @@ export class Game {
     this.hud.warnings(l.warnings);
     this.hud.hints(l.landed
       ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> MENU · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS'
-      : `<kbd>W</kbd> THRUST · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>SHIFT</kbd>+<kbd>A</kbd><kbd>D</kbd> SLIDE · <kbd>Q</kbd> LEVEL${
+      : `<kbd>W</kbd> THRUST · <kbd>SHIFT</kbd>+<kbd>W</kbd> VERNIER · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>SHIFT</kbd>+<kbd>A</kbd><kbd>D</kbd> SLIDE · <kbd>Q</kbd> LEVEL${
           l.retroMax ? ' · <kbd>S</kbd> RETRO' : ''} · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS`);
   }
 
@@ -182,6 +183,16 @@ export class Game {
     if (this.explorer !== ex) return;
     this.updateCreatures(dt);
     this.observeCreatures(dt);
+    // The pack is for crossing broken ground, not for hovering over it. Held
+    // down low it scours the surface, and living ground scours worst.
+    if (ex.thrustingLow) {
+      const living = this.terrain.floraNear(ex.x, 12);
+      this.impact += dt * (living ? 2.4 : 0.5);
+      if (living && !this._washedFlora) {
+        this._washedFlora = true;
+        this.hud.say('THRUSTER WASH OVER STANDING GROWTH', 2.8);
+      }
+    }
 
     this.brightnessKeys();
     if (inp.hit('back')) this.showFlightMenu();
@@ -199,7 +210,7 @@ export class Game {
     this.hud.warnings(ex.warnings);
     this.hud.hints(d < 11
       ? '<kbd>F</kbd> BOARD LANDER · SUIT RECHARGING FROM SHIP'
-      : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP · <kbd>E</kbd> SURVEY · <kbd>ESC</kbd> MENU');
+      : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP, HOLD TO FLY · <kbd>E</kbd> SURVEY · <kbd>ESC</kbd> MENU');
   }
 
   // Music rises with altitude and gives way to whatever the planet itself
@@ -243,6 +254,13 @@ export class Game {
   // The exhaust plume is the most destructive thing a careful visitor does.
   disturbBelow(dt) {
     const l = this.lander;
+    if (this.terrain.floraNear(l.x, 40)) {
+      this.impact += dt * 2.6;
+      if (!this._washedFlora) {
+        this._washedFlora = true;
+        this.hud.say('EXHAUST WASH OVER STANDING GROWTH', 2.8);
+      }
+    }
     for (const c of this.terrain.creatures) {
       if (!c.alive || c.airborne) continue;
       const d = Math.abs(wrapDelta(l.x, c.x, this.terrain.width));
@@ -409,6 +427,17 @@ export class Game {
 
   onJump(ex) { this.audio.jet(); }
 
+  // Suit damage from a fall. The suit is the only thing between the survey and
+  // the atmosphere, so this reads as an emergency rather than a scratch.
+  onFall(ex, hit, over) {
+    this.audio.thud();
+    this.r.shake = Math.max(this.r.shake, 0.2 + Math.min(over, 2) * 0.3);
+    this.audio.alarm();
+    this.hud.say(ex.damage > 0.7
+      ? `SUIT BREACH — ${hit.toFixed(0)} m/s IMPACT. GET BACK TO THE LANDER.`
+      : `HARD LANDING — ${hit.toFixed(0)} m/s. SUIT INTEGRITY ${(100 - ex.damage * 100).toFixed(0)}%`, 3.6);
+  }
+
   /* -------------------------------------------------------------- EVA --- */
   startEva() {
     const l = this.lander;
@@ -418,7 +447,10 @@ export class Game {
       this.audio.alarm();
       return;
     }
-    const ex = new Explorer(this.flight, l.x + 12);
+    // Step out onto the marked ground, not twelve metres past it: the ring is
+    // six metres across and the whole point of it is that you start inside.
+    const site = this.landingSite ?? { x: l.x };
+    const ex = new Explorer(this.flight, wrap(site.x + 4, this.terrain.width));
     if (ex.strain() > 1.4) {
       this.hud.say('SURFACE CONDITIONS EXCEED SUIT RATING — EVA REFUSED', 3.6);
       this.audio.alarm();
@@ -457,11 +489,12 @@ export class Game {
         : dry
           ? 'Not enough propellant left to fly out. Closing the survey now means abandoning the lander for orbiter recovery.'
           : 'Closing the survey hands the controls to the ascent autopilot and flies you out.'}</p>
+      <p class="lede" style="font-size:9.5px;color:var(--ink-3)">The workshop is aboard the
+        orbiter. Refits happen between visits, not on someone else's ground.</p>
       <div class="btnrow">
         <button class="btn" data-a="resume">RESUME</button>
         <button class="btn ${onFoot ? 'ghost' : ''}" data-a="leave" ${onFoot ? 'disabled' : ''}>
           ${dry ? 'ABANDON LANDER AND CLOSE' : 'LEAVE PLANET'}</button>
-        <button class="btn ghost" data-a="refit">REFIT</button>
         <button class="btn ghost" data-a="log">FIELD CATALOGUE</button>
         <button class="btn ghost" data-a="display">DISPLAY</button>
         ${DEBUG_BUILD ? '<button class="btn ghost" data-a="refill">DEBUG — REFILL</button>' : ''}
@@ -471,7 +504,6 @@ export class Game {
         if (a === 'resume') back();
         if (a === 'refill') { back(); this.hud.say(debugRefill(this), 2.6); }
         if (a === 'leave') { back(); this.beginAscent(); }
-        if (a === 'refit') this.showRefit(() => this.showFlightMenuAgain());
         if (a === 'log') this.showCatalog(() => this.showFlightMenuAgain());
         if (a === 'display') this.showDisplay(() => this.showFlightMenuAgain());
       };
@@ -607,6 +639,7 @@ export class Game {
       r.drawLandingZones(this.terrain, this.lander);
       r.drawPrediction(this.lander, this.terrain, this.flight);
     }
+    r.drawFlora(this.terrain, this.planet, this.t);
     r.drawProps(this.terrain, this.t);
     r.drawSites(this.terrain, this.t, this.explorer?.scanTarget || null);
     if (this.explorer) r.drawBearings(this.bearings());
@@ -734,7 +767,8 @@ export class Game {
         ${seen ? '<button class="btn ghost" data-a="refit">REFIT</button>' : ''}
         <button class="btn ghost" data-a="display">DISPLAY</button>
         <button class="btn ghost" data-a="diag">CANNOT SEE THE GAME?</button>
-        ${seen ? '<button class="btn ghost" data-a="wipe">ERASE LOG</button>' : ''}
+        ${seen || this.ship.credits || this.trained
+          ? '<button class="btn ghost" data-a="new">NEW SURVEY</button>' : ''}
       </div>
       <p class="lede" style="font-size:9.5px;color:var(--ink-3)">
         <kbd>W</kbd> thrust · <kbd>A</kbd><kbd>D</kbd> rotate · <kbd>Q</kbd> auto-level ·
@@ -750,7 +784,30 @@ export class Game {
         if (a === 'refit') this.showRefit(() => this.showTitle());
         if (a === 'display') this.showDisplay(() => this.showTitle());
         if (a === 'diag') this.showDiagnostic(() => this.showTitle());
-        if (a === 'wipe') { wipe(); location.reload(); }
+        if (a === 'new') this.showNewGame();
+      };
+    });
+  }
+
+  // Starting over means starting over: the catalogue, the credits, the refits
+  // and the training flag all go. Worth a second press — there is no undo and
+  // no second save slot.
+  showNewGame() {
+    const s = this.stats;
+    this.open(`
+      <h1>NEW SURVEY<small>THIS CANNOT BE UNDONE</small></h1>
+      <p class="lede">Everything the programme has on record goes: ${this.catalog.length}
+      world${this.catalog.length === 1 ? '' : 's'} logged, ${commas(s.data)} readings,
+      ${commas(this.ship.credits)} credits, and every refit fitted to the lander. The next
+      launch is a first launch.</p>
+      <div class="btnrow">
+        <button class="btn ghost" data-a="back">KEEP MY RECORD</button>
+        <button class="btn" data-a="go">ERASE EVERYTHING AND BEGIN AGAIN</button>
+      </div>`, (root) => {
+      root.onclick = (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'back') this.showTitle();
+        if (a === 'go') { wipe(); location.reload(); }
       };
     });
   }
@@ -761,14 +818,24 @@ export class Game {
     this.setState('transit');
     this.planet = null;
     const reach = this.ship.level.range;
+    // TUNING: the survey deliberately over-offers interesting worlds while the
+    // game is being built — inhabited, wet and strange ones are a few per cent
+    // of what the generator makes, which is realistic and no way to playtest.
+    // Lower SHOWCASE to let the natural distribution through.
+    const SHOWCASE = 1;
     const pool = [];
-    for (let i = 0; i < 3 + reach; i++) pool.push(generatePlanet(`jump-${this.jump}-${i}`));
+    const candidates = SHOWCASE ? 14 + reach * 6 : 3 + reach;
+    for (let i = 0; i < candidates; i++) pool.push(generatePlanet(`jump-${this.jump}-${i}`));
     // A better drive reaches stranger places: prefer the unusual when you can.
     pool.sort((a, b) => score(b) - score(a));
     const picks = pool.slice(0, 3);
     function score(p) {
+      const wet = p.hydro.present && p.hydro.solvent === 'WATER' && !p.hydro.subsurface;
+      const forest = p.bio.present && p.bio.coverage > 0.08 && p.atmo.pressure > 0.08 && wet;
       return (p.anomaly ? 2 : 0) + (p.bio.present ? 1.4 : 0) + p.bio.habitability +
-             (p.landable ? 0.4 : 0) + Math.random() * 1.2;
+             (p.landable ? 0.4 : 0) +
+             (SHOWCASE ? (wet ? 2.2 : 0) + (forest ? 2.6 : 0) : 0) +
+             Math.random() * 1.2;
     }
 
     const tier = stat(this.ship, 'imager');

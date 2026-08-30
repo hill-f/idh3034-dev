@@ -115,6 +115,31 @@ export function generateTerrain(planet) {
   if (geo.erosion.includes('IMPACT GARDENING ONLY')) passes += 0;
   blur(h, passes);
 
+  // Some worlds are cliffs rather than hills. Terracing the heightmap turns
+  // smooth slopes into benches separated by risers, which is what a young,
+  // faulted, barely-eroded surface actually looks like.
+  // Wear is the deciding term: a world with nothing to sand it down keeps its
+  // edges, and one with wind, water and ice does not.
+  const wear = clamp(passes / 8, 0, 1);
+  // The training world is deliberately kind ground: a first descent should not
+  // be spent hunting for somewhere the legs will sit flat.
+  const rugged = planet.synthetic ? 0 : clamp(
+    (1 - wear) * 0.6 +
+    (planet.interior.tectonics === 'MOBILE LID' ? 0.30 : 0) +
+    (geo.surfaceAge < 1.5 ? 0.20 : 0) +
+    planet.interior.seismicity * 0.25 - 0.15, 0, 1) * rng.range(0.55, 1.35);
+  if (rugged > 0.35) {
+    const bench = vscale * rng.range(0.08, 0.2);     // riser height
+    const bite = clamp((rugged - 0.35) / 0.65, 0, 1) * 0.85;
+    for (let i = 0; i < N; i++) {
+      const stepped = Math.round(h[i] / bench) * bench;
+      h[i] = lerp(h[i], stepped, bite);
+    }
+    // A single blur pass keeps the risers from being mathematically vertical,
+    // which reads as a rendering fault rather than a cliff.
+    blur(h, 1);
+  }
+
   // Dune ripples ride on top of the eroded surface in low, flat ground.
   if (geo.dunes) {
     const dn = ridgeNoise(rng, N, 0.55, 90);
@@ -270,10 +295,49 @@ export function generateTerrain(planet) {
       }));
     }
   }
+  // Standing vegetation. Only where there is surface life, liquid to draw on and
+  // an atmosphere to stand up in — so a forest is a statement about the world,
+  // not decoration.
+  const flora = [];
+  const bio = planet.bio;
+  const canGrow = bio.present && bio.tier !== 'DEEP SUBSURFACE' && bio.coverage > 0.08 &&
+                  planet.atmo.pressure > 0.08 && hydro.present &&
+                  planet.climate.tSurf > 240 && planet.climate.tSurf < 340;
+  if (canGrow) {
+    const lush = clamp(bio.coverage * (bio.tier === 'COMPLEX MACROSCOPIC' ? 1.5 : 1), 0, 1.3);
+    // Height is limited by how hard the world pulls down on a water column.
+    const hMax = clamp(26 * Math.pow(9.80665 / Math.max(planet.body.gravity, 0.5), 0.8), 2, 70);
+    const count = Math.round(clamp(width / 26, 40, 420) * lush);
+    const hue = bio.oxygenic ? rng.int(80, 150) : rng.int(255, 330);
+    for (let k = 0; k < count; k++) {
+      // Clumped rather than evenly scattered: stands, with clearings between.
+      const centre = rng.range(0, width);
+      const spread = rng.range(20, 160);
+      for (let j = 0, n = rng.int(2, 7); j < n; j++) {
+        const x = wrap(centre + rng.gauss(0, spread * 0.4), width);
+        const i = Math.floor(wrap(x / (width / N), N));
+        if (seaLevel > 0 && h[i] < seaLevel + 1) continue;
+        flora.push({
+          x, hgt: rng.range(hMax * 0.25, hMax), w: rng.range(0.15, 0.4),
+          hue: hue + rng.int(-14, 14), seed: rng.float(),
+          form: rng.weighted({ column: 3, crown: 4, frond: 2, spire: 2 }),
+        });
+      }
+      if (flora.length > 900) break;
+    }
+  }
+  flora.sort((a, b) => a.x - b.x);
+
   props.sort((a, b) => a.x - b.x);
   // Bucketed so a lookup touches only the handful of props near x rather than
   // all of them — this runs per walking step and per crust sample.
   const BUCKET = 80;
+  const floraBuckets = new Map();
+  for (const f of flora) {
+    const b = Math.floor(f.x / BUCKET);
+    if (!floraBuckets.has(b)) floraBuckets.set(b, []);
+    floraBuckets.get(b).push(f);
+  }
   const propBuckets = Array.from({ length: Math.ceil(width / BUCKET) + 1 }, () => []);
   for (const p of props) {
     const lo = Math.floor((p.x - p.w) / BUCKET), hi2 = Math.floor((p.x + p.w) / BUCKET);
@@ -291,7 +355,7 @@ export function generateTerrain(planet) {
 
   return {
     n: N, width, step, h, slope, seaLevel, maxH, ceiling, sites, creatures,
-    volcanoes, craters, props, propBuckets, bucketSize: BUCKET,
+    volcanoes, craters, props, propBuckets, bucketSize: BUCKET, flora, floraBuckets, rugged,
     regionName: coinName(rng) + ' ' + rng.pick(['PLANITIA', 'TERRA', 'CHASMA', 'REGIO',
                                                 'MARE', 'DORSA', 'FOSSAE', 'MONTES']),
 
@@ -319,6 +383,18 @@ export function generateTerrain(planet) {
     },
     // What a person on foot actually stands on.
     surfaceAt(x) { return this.heightAt(x) + this.propAt(x); },
+
+    // Is there anything growing within `r` metres of x? Used for the exhaust
+    // wash that makes flying low over a forest cost you.
+    floraNear(x, r = 40) {
+      const b0 = Math.floor((x - r) / this.bucketSize), b1 = Math.floor((x + r) / this.bucketSize);
+      for (let b = b0; b <= b1; b++) {
+        const list = this.floraBuckets.get(wrap(b, Math.ceil(this.width / this.bucketSize) + 1));
+        if (!list) continue;
+        for (const f of list) if (Math.abs(wrapDelta(f.x, x, this.width)) < r) return true;
+      }
+      return false;
+    },
 
     // Which kind of place on this world you have set down in. Landing high, low
     // or inside a crater puts different instruments within reach.
@@ -362,5 +438,23 @@ export function generateTerrain(planet) {
       return hi - lo;
     },
     isSubmerged(x) { return this.seaLevel > 0 && this.heightAt(x) < this.seaLevel; },
+
+    // The middle of the widest stretch of ground the legs would sit flat on.
+    // Used to pick a forgiving entry point for the training descent; on a real
+    // world, finding somewhere to set down is the job.
+    kindestGround() {
+      const stride = 12;
+      let bestX = 0, bestRun = -1, runStart = null, prev = false;
+      for (let x = 0; x <= this.width; x += stride) {
+        const good = x < this.width && !this.isSubmerged(x) && this.flatnessAt(x, 14) < 3;
+        if (good && !prev) runStart = x;
+        if (!good && prev) {
+          const run = x - runStart;
+          if (run > bestRun) { bestRun = run; bestX = runStart + run / 2; }
+        }
+        prev = good;
+      }
+      return bestRun > 0 ? bestX : this.width * 0.5;
+    },
   };
 }
