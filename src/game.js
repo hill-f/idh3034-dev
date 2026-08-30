@@ -1009,7 +1009,7 @@ export class Game {
         if (a === 'max') {
           // Leans on the source colours more than the flat lift, which keeps the
           // strokes contrasty instead of washing everything to the same grey.
-          setDisplay({ exposure: 1.5, contrast: 2.0, weight: 1.8, crt: 0 });
+          setDisplay({ exposure: 1.4, contrast: 1.6, weight: 1.5, crt: 0 });
           this.r.resize();
           this.showDisplay(back);
         }

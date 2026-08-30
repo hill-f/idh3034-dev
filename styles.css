@@ -13,6 +13,13 @@
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
 }
 
+/* The hidden attribute must win. An id rule that sets `display` outranks the
+   user-agent's [hidden]{display:none} on specificity, which is how a supposedly
+   hidden full-screen overlay ended up painting an 86% black wash over the entire
+   game — menus looked right because they render inside it, and everything else
+   looked unaccountably dark. */
+[hidden]{display:none!important}
+
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
 body{

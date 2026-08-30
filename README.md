@@ -46,35 +46,30 @@ know how to fly a lander, fly it and the prompts retire themselves.
 It pays a flat stipend and never enters the field catalogue. You can re-run it
 from the title screen at any time.
 
-## If you cannot see it
+## Display
 
-The scene is a dark instrument display, and that is exactly the kind of image
-that disappears on a bright panel in a lit room. **Brightness is on `[` and `]`
-while you fly**, and there is a display panel on the title screen and in the
-`Esc` menu with four sliders — brightness, how light the planet's own surfaces
-are drawn, stroke weight (raise it on a large or high-density screen), and the
-strength of the scanlines and vignette, which can be turned off entirely. There
-is also a **MAXIMUM LEGIBILITY** preset. The settings persist.
+The scene is a dark instrument display, so the exposure, how light the planet's
+own surfaces are drawn, stroke weight and the strength of the scanlines and
+vignette are all adjustable and persist. **Brightness is on `[` and `]` while you
+fly**; the full panel is on the title screen and in the `Esc` menu, and carries a
+maximum-legibility preset.
 
-The defaults are set well above where the aesthetic would put them, on the view
-that a game you cannot read is not a game. Turn them down if you want the moodier
-picture back.
+If something still looks wrong, the title screen has a **CANNOT SEE THE GAME?**
+panel. It shows the same six colours twice — once as ordinary page elements, once
+painted by a canvas — so a scene that is too dark can be told apart from a canvas
+that is not reaching the screen at all. It also has a compatibility mode that
+avoids gradients, offscreen buffers and blend modes, a full-screen test pattern,
+and a copyable report of what the browser is actually doing.
 
-**Nothing is layered over the canvas.** The scanlines and vignette are drawn into
-the frame itself rather than by a blended element on top of it: a `mix-blend-mode`
-layer above a `<canvas>` is the one thing in the page that can swallow the whole
-scene depending on the browser's compositing path, and no amount of adjusting the
-scene's own colours can rescue it when that happens.
-
-If the picture is still wrong, there is a **CANNOT SEE THE GAME?** button on the
-title screen. It shows the same six colours twice — once as ordinary page
-elements (the machinery the menus use) and once painted by a canvas (the
-machinery the game world uses). If the two rows match, the canvas is fine and
-the sliders can reach whatever your display needs. If the canvas row is black,
-missing or far darker, canvas rendering is not reaching your screen, which is a
-different problem entirely; that panel has a **compatibility mode** that avoids
-gradients and blend modes altogether, a full-screen test pattern, and a copyable
-report of what your browser is actually doing.
+That panel exists because of a real bug that took four rounds to find. The
+full-screen `#overlay` used for menus was marked with the `hidden` attribute when
+closed — but `#overlay { display: flex }` is an id selector, and it outranks the
+user agent's `[hidden] { display: none }` on specificity. So the overlay never
+actually went away: every frame of gameplay was being viewed through an 86%
+black wash. Menus looked right because they render *inside* that overlay, above
+its background, which is exactly the misleading symptom that kept the cause
+hidden. There is now a `[hidden] { display: none !important }` rule so no future
+id selector can resurrect it.
 
 ## Controls
 

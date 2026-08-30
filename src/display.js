@@ -5,10 +5,13 @@
 // falls apart on a bright panel in a lit room. Rather than guess, the scene's
 // exposure, contrast and stroke weight are the player's to set, and they persist.
 
-const KEY = 'exosphere.display.v1';
+// v2: the v1 values were calibrated against a bug — a supposedly hidden overlay
+// was washing the whole game with 93% black — so any settings saved under the
+// old key were compensating for something that no longer exists.
+const KEY = 'exosphere.display.v2';
 
 export const DEFAULTS = {
-  exposure: 1.15,  // 0 = as drawn, 1 = default lift, 2.5 = very bright
+  exposure: 0.55,  // 0 = as drawn, 1 = a strong lift, 2.5 = very bright
   contrast: 1.0,   // multiplies the brightness of the scene's own colours
   weight: 1.0,     // stroke weight multiplier
   crt: 0.55,       // scanline and vignette strength, 0 disables them
