@@ -1,6 +1,7 @@
 // Game state, science collection and the screens between flights.
 
 import { generatePlanet } from './planet.js';
+import { trainingPlanet, Tutorial } from './tutorial.js';
 import { generateTerrain } from './terrain.js';
 import { buildCatalogue, Survey, BANDS, BAND_LABEL, INSTRUMENTS } from './dataset.js';
 import { Flight, Lander, Explorer } from './ship.js';
@@ -25,6 +26,14 @@ export class Game {
     this.catalog = saved?.catalog ?? [];
     this.stats = saved?.stats ?? { visited: 0, data: 0, landings: 0, losses: 0, eva: 0 };
     this.jump = saved?.jump ?? 0;
+    this.trained = saved?.trained ?? false;
+    this.tutorial = null;
+    this.tutorEl = {
+      root: document.getElementById('tutor'),
+      step: document.getElementById('tutor-step'),
+      title: document.getElementById('tutor-title'),
+      body: document.getElementById('tutor-body'),
+    };
 
     this.t = 0;
     this.state = 'title';
@@ -33,8 +42,9 @@ export class Game {
   }
 
   /* ------------------------------------------------------------ world --- */
-  enterPlanet(seed) {
-    const planet = generatePlanet(seed);
+  enterPlanet(seedOrPlanet) {
+    const planet = typeof seedOrPlanet === 'string' || typeof seedOrPlanet === 'number'
+      ? generatePlanet(seedOrPlanet) : seedOrPlanet;
     const terrain = generateTerrain(planet);
     planet._terrainSites = terrain.sites;
     const catalogue = buildCatalogue(planet);
@@ -57,7 +67,37 @@ export class Game {
     this.r.cam.z = 0.2;
     this.setState('flight');
     this.hud.hideEva();
-    this.hud.say(`ENTERING EXOSPHERE — ${planet.name.toUpperCase()}`, 4);
+    this.hud.say(planet.synthetic
+      ? 'TRAINING DESCENT — SIMULATOR ACTIVE'
+      : `ENTERING EXOSPHERE — ${planet.name.toUpperCase()}`, 4);
+  }
+
+  startTraining() {
+    this.tutorial = new Tutorial();
+    this.close();
+    this.enterPlanet(trainingPlanet());
+  }
+
+  // Touchdown speed the current legs will absorb — quoted in the training text.
+  gearLimit() { return stat(this.ship, 'gear'); }
+
+  updateTutorial(dt) {
+    const tu = this.tutorial, el = this.tutorEl;
+    if (!tu || tu.finished) { el.root.hidden = true; return; }
+    tu.update(this, dt);
+    const t = tu.text(this);
+    if (!t) { el.root.hidden = true; return; }
+    if (tu.advanced) { tu.advanced = false; this.audio.chime(700); }
+    el.root.hidden = false;
+    if (el.title.textContent !== t.title) {
+      el.step.textContent = `STEP ${t.n} / ${t.of}`;
+      el.title.textContent = t.title;
+      el.body.textContent = t.body;
+      // Re-run the entry animation on each new step.
+      el.root.style.animation = 'none';
+      void el.root.offsetWidth;
+      el.root.style.animation = '';
+    }
   }
 
   setState(s) { this.state = s; if (s !== 'flight' && s !== 'eva') this.hud.warnings([]); }
@@ -70,6 +110,8 @@ export class Game {
 
     if (this.state === 'flight') this.updateFlight(dt);
     else if (this.state === 'eva') this.updateEva(dt);
+    if (this.state === 'flight' || this.state === 'eva') this.updateTutorial(dt);
+    else if (this.tutorEl.root && this.state !== 'lost') this.tutorEl.root.hidden = true;
     else if (this.state === 'lost') {
       this.deadClock += dt;
       this.lander.deadAge = this.deadClock;
@@ -321,6 +363,21 @@ export class Game {
 
   /* ---------------------------------------------------------- departure -- */
   depart() {
+    // A training run is a simulation: it pays a flat stipend and never enters
+    // the field catalogue.
+    if (this.planet.synthetic) {
+      const stipend = 250;
+      this.ship.credits += stipend;
+      this.trained = true;
+      this.tutorial = null;
+      this.tutorEl.root.hidden = true;
+      save(this);
+      this.hud.plate(this.ship);
+      this.setState('debrief');
+      this.showTrainingDebrief(stipend);
+      return;
+    }
+
     const s = this.survey;
     const raw = s.credits();
     const care = clamp(1 - this.impact / 160, 0.35, 1);
@@ -360,8 +417,9 @@ export class Game {
     r.worldW = this.terrain.width;
     r.drawSky(this.planet, this.terrain, this.t);
     r.drawStars(this.planet, this.terrain, this.t);
-    r.drawClouds(this.planet, this.terrain, this.flight, this.t);
+    r.drawAtmosphere(this.planet, this.terrain, this.flight, this.t);
     r.drawTerrain(this.terrain, this.planet, this.t);
+    r.drawDepthHaze(this.planet, this.terrain);
     r.drawWeather(this.planet, this.terrain, this.flight, this.t, dt);
     if (this.state === 'flight' || this.state === 'lost') {
       r.drawLandingZones(this.terrain, this.lander);
@@ -399,7 +457,8 @@ export class Game {
   drawAltimeter() {
     if (this.state !== 'flight' || this.lander.landed) return;
     const r = this.r, t = this.terrain, l = this.lander;
-    const x = r.w * 0.5 - Math.min(r.w * 0.30, 300);
+    // Clear of the left-hand instrument column at any width.
+    const x = Math.max(r.w * 0.32, 250);
     const top = r.h * 0.14, bot = r.h * 0.82;
     const frac = clamp(l.altitude / t.ceiling, 0, 1);
     r.line(x, top, x, bot, 'rgba(125,243,192,0.14)', 0.8, 0.8);
@@ -409,11 +468,11 @@ export class Game {
       const y0 = lerp(bot, top, b[0]), y1 = lerp(bot, top, b[1]);
       const active = pending.has(key);
       r.line(x - 4, y0, x - 4, y1, active ? WARN : 'rgba(125,243,192,0.12)', active ? 1 : 0.8, active ? 0.5 : 0.7);
-      if (active) r.text(BAND_LABEL[key], x - 10, (y0 + y1) / 2, { size: 7.5, colour: WARN, align: 'right', alpha: 0.85 });
+      if (active) r.text(BAND_LABEL[key], x - 12, (y0 + y1) / 2, { size: 10, colour: WARN, align: 'right', alpha: 0.95 });
     }
     const y = lerp(bot, top, frac);
     r.line(x - 9, y, x + 9, y, INK, 1.3, 1);
-    r.text(`${Math.round(l.altitude)} m`, x + 13, y, { size: 8, colour: INK, alpha: 0.8 });
+    r.text(`${Math.round(l.altitude)} m`, x + 14, y, { size: 11, colour: INK, alpha: 1 });
   }
 
   renderIdle() {
@@ -477,7 +536,11 @@ export class Game {
       <p class="lede">${seen ? `${seen} worlds logged · ${commas(this.stats.data)} readings banked · ${commas(this.ship.credits)} credits`
         : 'Nothing logged yet. The nearest system is four days out.'}</p>
       <div class="btnrow">
-        <button class="btn" data-a="go">${seen ? 'RESUME SURVEY' : 'BEGIN'}</button>
+        ${this.trained
+          ? `<button class="btn" data-a="go">${seen ? 'RESUME SURVEY' : 'BEGIN SURVEY'}</button>
+             <button class="btn ghost" data-a="train">TRAINING DESCENT</button>`
+          : `<button class="btn" data-a="train">TRAINING DESCENT</button>
+             <button class="btn ghost" data-a="go">SKIP — GO STRAIGHT OUT</button>`}
         ${seen ? '<button class="btn ghost" data-a="log">FIELD CATALOGUE</button>' : ''}
         ${seen ? '<button class="btn ghost" data-a="refit">REFIT</button>' : ''}
         ${seen ? '<button class="btn ghost" data-a="wipe">ERASE LOG</button>' : ''}
@@ -490,7 +553,8 @@ export class Game {
         const a = e.target.closest('[data-a]')?.dataset.a;
         if (!a) return;
         this.audio.init(); this.audio.resume();
-        if (a === 'go') this.showTransit();
+        if (a === 'go') { this.trained = true; save(this); this.showTransit(); }
+        if (a === 'train') this.startTraining();
         if (a === 'log') this.showCatalog(() => this.showTitle());
         if (a === 'refit') this.showRefit(() => this.showTitle());
         if (a === 'wipe') { wipe(); location.reload(); }
@@ -616,6 +680,35 @@ export class Game {
         if (a === 'next') { this.close(); this.showTransit(); }
         if (a === 'refit') this.showRefit(() => this.showDebrief({ raw, care, bonus, earned }));
         if (a === 'again') { this.close(); this.enterPlanet(p.seed); }
+      };
+    });
+  }
+
+  showTrainingDebrief(stipend) {
+    const s = this.survey;
+    const gentle = this.impact < 2;
+    this.open(`
+      <h1 style="font-size:clamp(18px,3vmin,32px)">TRAINING COMPLETE<small>SIM-01 · VARDANE · SIMULATOR SHUT DOWN</small></h1>
+      <p class="lede">That was a synthetic body — nothing you did to it was real, which is the only
+      reason you were allowed to practise on something inhabited. ${
+        gentle ? 'You left it as you found it. Keep doing that.'
+               : `You logged ${Math.round(this.impact)}% disturbance. On a real world that comes straight off the payout.`}</p>
+      <div class="rule"></div>
+      <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+        <div class="card" style="cursor:default"><h3>${s.count}/${s.total}</h3><div class="sub">READINGS TAKEN</div></div>
+        <div class="card" style="cursor:default"><h3>${this.stats.landings}</h3><div class="sub">LANDINGS</div></div>
+        <div class="card" style="cursor:default"><h3>+${stipend}</h3><div class="sub">TRAINING STIPEND</div></div>
+      </div>
+      <p class="lede">Everything past this point is real and none of it is scored against a clock.
+      Fly carefully, measure everything, and leave.</p>
+      <div class="btnrow">
+        <button class="btn" data-a="next">FIRST SYSTEM</button>
+        <button class="btn ghost" data-a="again">RUN TRAINING AGAIN</button>
+      </div>`, (root) => {
+      root.onclick = (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'next') { this.close(); this.showTransit(); }
+        if (a === 'again') this.startTraining();
       };
     });
   }

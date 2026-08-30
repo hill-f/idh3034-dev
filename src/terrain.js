@@ -226,9 +226,11 @@ export function generateTerrain(planet) {
 
   const maxH = hi;
   // Playable sky: deep enough that entry is a real descent, shallow enough that
-  // the propellant budget of a stock lander comfortably covers it.
-  const skyDepth = clamp(1400 + (planet.atmo.scaleHeight || 8) * 24, 1400, 3200) *
-    clamp(Math.pow(9.80665 / Math.max(planet.body.gravity, 0.3), 0.62), 0.5, 1.6);
+  // the propellant budget of a stock lander comfortably covers it. The training
+  // body sets its own, shorter, column.
+  const skyDepth = planet.skyDepth ?? (
+    clamp(1400 + (planet.atmo.scaleHeight || 8) * 24, 1400, 3200) *
+    clamp(Math.pow(9.80665 / Math.max(planet.body.gravity, 0.3), 0.62), 0.5, 1.6));
   const ceiling = maxH + skyDepth;
 
   return {

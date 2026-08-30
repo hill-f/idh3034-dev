@@ -1,7 +1,7 @@
 // DOM readouts. Kept separate from the canvas so the text stays crisp and the
 // panels can be styled as part of the console rather than drawn into the scene.
 
-import { segmentSVG } from './segment.js';
+import { SegmentDisplay } from './segment.js';
 import { clamp, sig, commas, duration } from './util.js';
 import { canRead } from './upgrades.js';
 
@@ -23,41 +23,51 @@ export class Hud {
       warns: $('warns'), hints: $('hints'), ticker: $('ticker'), tickerText: $('ticker-text'),
       plateMk: $('plate-mk'), plateCr: $('plate-cr'),
     };
-    this._seg = {};
+    // Built once; thereafter only individual segment fills change.
+    this.seg = {
+      alt: new SegmentDisplay(this.el.alt, 5, { height: 26 }),
+      vs: new SegmentDisplay(this.el.vs, 6, { height: 17 }),
+      hs: new SegmentDisplay(this.el.hs, 5, { height: 17 }),
+    };
+    this._rows = new WeakMap();
     this._tickerUntil = 0;
   }
 
-  seg(node, key, text, size) {
-    if (this._seg[key] === text) return;
-    this._seg[key] = text;
-    node.innerHTML = segmentSVG(text, { h: size });
-  }
-
+  // Meters animate with a transform so they never trigger layout.
   bar(node, valueNode, frac, text, cls) {
-    node.style.right = `${(1 - clamp(frac, 0, 1)) * 100}%`;
+    const w = clamp(frac, 0, 1);
+    if (node._w !== w) { node.style.transform = `scaleX(${w})`; node._w = w; }
     const parent = node.parentElement;
-    if (cls !== undefined) parent.className = `meter${cls ? ' ' + cls : ''}`;
+    if (cls !== undefined && parent._cls !== cls) {
+      parent.className = `meter${cls ? ' ' + cls : ''}`;
+      parent._cls = cls;
+    }
     if (valueNode && valueNode.textContent !== text) valueNode.textContent = text;
   }
 
   header(planet, survey, phase) {
     const e = this.el;
-    e.desig.textContent = planet.designation;
-    e.name.textContent = planet.name.toUpperCase();
-    e.cls.textContent = planet.body.cls;
-    e.sector.textContent = `${planet.coords.sector} · ${commas(planet.coords.parsecs)} pc`;
-    e.survey.textContent = `${survey.count} / ${survey.total}`;
-    e.surveyBar.style.right = `${(1 - survey.progress) * 100}%`;
-    e.phase.textContent = phase;
+    if (e._planet !== planet) {
+      e._planet = planet;
+      e.desig.textContent = planet.designation;
+      e.name.textContent = planet.name.toUpperCase();
+      e.cls.textContent = planet.body.cls;
+      e.sector.textContent = `${planet.coords.sector} · ${commas(planet.coords.parsecs)} pc`;
+    }
+    const st = `${survey.count} / ${survey.total}`;
+    if (e.survey.textContent !== st) {
+      e.survey.textContent = st;
+      e.surveyBar.style.transform = `scaleX(${survey.progress})`;
+    }
+    if (e.phase.textContent !== phase) e.phase.textContent = phase;
   }
 
   flight(l, flight, ship) {
     const e = this.el;
     const alt = Math.max(0, l.altitude);
-    this.seg(e.alt, 'alt', String(Math.round(alt)).padStart(5, ' '), 26);
-    const vs = l.vy;
-    this.seg(e.vs, 'vs', (vs < 0 ? '-' : ' ') + Math.abs(vs).toFixed(1).padStart(5, ' '), 17);
-    this.seg(e.hs, 'hs', Math.abs(l.vx).toFixed(1).padStart(5, ' '), 17);
+    this.seg.alt.set(String(Math.round(alt)));
+    this.seg.vs.set((l.vy < 0 ? '-' : ' ') + Math.abs(l.vy).toFixed(1));
+    this.seg.hs.set(Math.abs(l.vx).toFixed(1));
 
     const fuelFrac = l.fuel / l.fuelMax;
     this.bar(e.fuel, e.fuelV, fuelFrac, `${Math.round(fuelFrac * 100)}%`, fuelFrac < 0.15 ? 'alarm' : '');
@@ -97,19 +107,41 @@ export class Hud {
     this.rows(this.el.env, rows);
   }
 
+  // Rows are reused rather than re-rendered: setting innerHTML every frame is
+  // the single most expensive thing a HUD like this can do.
   rows(node, list) {
-    const html = list.map(([k, v, cls]) =>
-      `<div class="row${cls ? ' ' + cls : ''}"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
-    if (node._html !== html) { node.innerHTML = html; node._html = html; }
+    let cache = this._rows.get(node);
+    if (!cache || cache.length !== list.length) {
+      node.replaceChildren();
+      cache = list.map(() => {
+        const row = document.createElement('div');
+        const k = document.createElement('span'); k.className = 'k';
+        const v = document.createElement('span'); v.className = 'v';
+        row.append(k, v);
+        node.appendChild(row);
+        return { row, k, v, ck: null, cv: null, cc: null };
+      });
+      this._rows.set(node, cache);
+    }
+    for (let i = 0; i < list.length; i++) {
+      const [key, val, cls] = list[i];
+      const c = cache[i];
+      if (c.ck !== key) { c.k.textContent = key; c.ck = key; }
+      if (c.cv !== val) { c.v.textContent = val; c.cv = val; }
+      const want = `row${cls ? ' ' + cls : ''}`;
+      if (c.cc !== want) { c.row.className = want; c.cc = want; }
+    }
   }
 
   science(survey, ship) {
     const e = this.el;
-    const recent = survey.log.slice(-11);
-    const html = recent.map((x, i) =>
-      `<div class="row${i === recent.length - 1 ? ' new' : ''}"><span class="k">${x.label}</span><span class="v">${x.value}</span></div>`).join('');
-    if (e.sci._html !== html) { e.sci.innerHTML = html; e.sci._html = html; }
-    e.sciCount.textContent = `${survey.count}/${survey.total}`;
+    if (e.sci._n !== survey.log.length) {
+      e.sci._n = survey.log.length;
+      const recent = survey.log.slice(-11);
+      e.sci.innerHTML = recent.map((x, i) =>
+        `<div class="row${i === recent.length - 1 ? ' new' : ''}"><span class="k">${x.label}</span><span class="v">${x.value}</span></div>`).join('');
+      e.sciCount.textContent = `${survey.count}/${survey.total}`;
+    }
 
     // What is left, and whether the ship can actually read it.
     const counts = {};

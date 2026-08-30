@@ -32,6 +32,20 @@ itself — no standing water below the triple point, no dunes in a vacuum, no
 dynamo without a core, no shoreline that disagrees with the reported ocean
 coverage, no oxygen nobody can account for.
 
+## Your first flight
+
+The first thing the title screen offers is a **training descent**. It runs a
+synthetic body in the ship's simulator — the generator never produces a world
+gentle enough to learn on, and searching seeds for one would be dishonest, so
+the training body is assembled by hand to the same physics and flagged as what
+it is. Ten prompts walk through the instruments, attitude, the engine, altitude
+bands, picking ground, touching down, going outside, surveying a site and
+approaching life without scattering it. Nothing blocks input: if you already
+know how to fly a lander, fly it and the prompts retire themselves.
+
+It pays a flat stipend and never enters the field catalogue. You can re-run it
+from the title screen at any time.
+
 ## Controls
 
 | | |
@@ -57,6 +71,9 @@ the record.
 2. **Descend.** Readings live in altitude bands — exosphere, upper, mid, lower —
    and the ladder down the left of the scene shows which bands still owe you
    data. A complete atmospheric profile means actually flying the whole column.
+   The scale follows your altitude: from the top of the exosphere the lander is
+   a speck over a whole hemisphere of ground, and by the last hundred metres you
+   are reading individual stones.
 3. **Land.** The legs have a touchdown speed, a lateral limit, an attitude limit
    and a roughness limit. Flat ground the legs will accept is marked as you get
    close, and the dashed arc shows where the current trajectory ends up.
@@ -108,6 +125,13 @@ So the readouts cannot contradict each other:
   gravity and resurfacing rate, dunes from the wind regime, channels from a
   liquid history, and sea level placed at exactly the reported ocean-coverage
   quantile so the shoreline you fly over matches the number in the panel.
+- **The sky is the atmosphere you measured.** Circulation banding appears on
+  thick envelopes, the condensate deck takes its colour from whatever actually
+  condenses there (water, sulphuric acid, methane, ammonia, silicate), the
+  aerosol veil thickens with the reported haze optical depth until it genuinely
+  hides the surface, and aurora only appear where a global field and a flaring
+  star can produce them. Ground seen from altitude washes toward the sky colour
+  in proportion to how much air is between you and it.
 - **Life** needs a liquid solvent, an energy source and time. Oxygenic
   photosynthesis is a late and contingent invention; when it happens, O₂ and O₃
   appear in the spectrum and a reflectance edge appears on the ground.
@@ -142,6 +166,7 @@ src/
   audio.js      synthesised engine, wind and instrument blips
   input.js      keyboard state with edge detection
   rng.js        seeded PRNG and the name generator
+  tutorial.js   the synthetic training body and the guided first descent
   save.js       localStorage: ship, credits, catalogue
   util.js       numeric helpers
 test/

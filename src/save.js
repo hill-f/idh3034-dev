@@ -19,6 +19,7 @@ export function save(state) {
       catalog: state.catalog,
       stats: state.stats,
       jump: state.jump,
+      trained: state.trained,
     }));
   } catch { /* private browsing, quota — the game just runs without a log */ }
 }
