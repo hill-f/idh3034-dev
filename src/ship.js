@@ -11,7 +11,11 @@ import { stat } from './upgrades.js';
 
 const R_GAS = 8.314462;
 const BALLISTIC = 0.0026;   // Cd·A/m for the lander, m²/kg
-const EVA_BALLISTIC = 0.004;
+
+// Lander geometry in metres, shared with the renderer so the legs it draws are
+// the legs that touch the ground. The origin is the footpad plane.
+export const LANDER = { legH: 1.9, legSpread: 1.3, bodyW: 1.1, bodyH: 3.0, nose: 1.4 };
+export const LANDER_HEIGHT = LANDER.legH + LANDER.bodyH + LANDER.nose;
 
 export class Flight {
   constructor(planet, terrain, ship) {
@@ -88,13 +92,15 @@ export class Lander {
     /* ------------------------------------------------------ attitude --- */
     // Authority-based rotation: the stick commands a rate, and the ship reaches
     // it quickly. This is what makes the lander feel precise rather than floaty.
+    // `auto` is the departure autopilot; it drives the same channels the player
+    // does rather than writing throttle behind the flight model's back.
     let want = input.axis() * rcs;
-    if (input.held('level')) want = clamp(-this.angle * 4.5, -rcs, rcs);
+    if (input.held('level') || this.auto) want = clamp(-this.angle * 4.5, -rcs, rcs);
     this.angVel = approach(this.angVel, this.landed ? 0 : want, 14, dt);
     this.angle = wrap(this.angle + this.angVel * dt + Math.PI, TAU) - Math.PI;
 
     /* -------------------------------------------------------- thrust --- */
-    const wantThrottle = input.held('thrust') && this.fuel > 0 ? 1 : 0;
+    const wantThrottle = (this.auto || input.held('thrust')) && this.fuel > 0 ? 1 : 0;
     // Asymmetric ramp: spools up fast, tails off a touch slower, so a tap of
     // thrust still gives a crisp, readable impulse.
     this.throttle = approach(this.throttle, wantThrottle, wantThrottle ? 26 : 17, dt);
@@ -138,9 +144,9 @@ export class Lander {
       // key at the moment of contact does not immediately bounce back off.
       this.vx = approach(this.vx, 0, 16, dt);
       this.vy = 0;
-      if (!input.held('thrust')) this.armed = true;
-      if (this.armed && a > f.g * 1.02) { this.landed = false; this.vy = 1.2; this.y += 0.5; }
-      else this.y = f.t.heightAt(this.x) + 4.2;
+      if (this.auto || !input.held('thrust')) this.armed = true;
+      if (this.armed && a > f.g * 1.02) { this.landed = false; this.vy = 1.2; this.y += 0.4; }
+      else this.y = f.t.heightAt(this.x);
     }
 
     /* -------------------------------------------------------- limits --- */
@@ -201,7 +207,7 @@ export class Lander {
     if (this.landed || this.dead || this.vy > 0) return;
     const f = this.f;
     const ground = f.t.heightAt(this.x);
-    if (this.y - 4.2 > ground) return;
+    if (this.y > ground) return;
 
     const sh = f.ship;
     const gearLimit = stat(sh, 'gear');
@@ -231,7 +237,7 @@ export class Lander {
     this.landed = true;
     this.armed = false;
     this.throttle = 0;
-    this.y = ground + 4.2;
+    this.y = ground;
     this.vy = 0; this.vx *= 0.2; this.angVel = 0;
     this.angle = approach(this.angle, 0, 1, 1);
     // A firm landing scars the ground; a feather-light one does not.
@@ -257,9 +263,11 @@ export class Lander {
         // Plume leaves along the ship's negative thrust axis, with a little cone.
         const dir = this.angle + Math.PI + (Math.random() - 0.5) * 0.5;
         const sp = 40 + this.throttle * 90 * (0.6 + Math.random() * 0.7);
+        // The bell sits just above the footpad plane, on the ship's axis.
+        const bell = LANDER.legH * 0.55;
         this.exhaust.push({
-          x: this.x + Math.sin(this.angle) * 5,
-          y: this.y - Math.cos(this.angle) * 5,
+          x: this.x - Math.sin(this.angle) * -bell,
+          y: this.y + Math.cos(this.angle) * bell,
           vx: this.vx - Math.sin(dir) * sp,
           vy: this.vy + Math.cos(dir) * sp,
           life: 0.32 + Math.random() * 0.4, age: 0,
@@ -290,7 +298,7 @@ export class Explorer {
   constructor(flight, x) {
     this.f = flight;
     this.x = x;
-    this.y = flight.t.heightAt(x) + 1;
+    this.y = flight.t.surfaceAt(x);
     this.vx = 0; this.vy = 0;
     this.onGround = true;
     this.face = 1;
@@ -301,9 +309,23 @@ export class Explorer {
     this.oxygen = this.oxygenMax;
     this.scanTarget = null;
     this.scanProgress = 0;
+    this.jetting = 0;          // seconds of suit-thruster burn remaining
+    this.jetFuel = 1;          // 0..1, refills on the ground
     this.warnings = [];
     this.dead = false;
     this.dust = [];
+  }
+
+  walkSpeed() {
+    return clamp(5.4 / Math.pow(clamp(this.f.g / 9.8, 0.25, 4), 0.35), 2.2, 9);
+  }
+
+  // How much life support is left once the walk home is paid for. The number
+  // the return warning is built on, in seconds of slack.
+  returnMargin() {
+    const drain = 1 + this.strain() * 2.6;
+    const home = (this.homeDist || 0) / (this.walkSpeed() * 0.82); // allow for terrain
+    return this.oxygen / drain - home;
   }
 
   // Environmental load the suit has to hold off, 0..1+.
@@ -324,7 +346,7 @@ export class Explorer {
     const g = f.g;
     this.blink += dt;
 
-    const walkSpeed = clamp(5.4 / Math.pow(clamp(g / 9.8, 0.25, 4), 0.35), 2.2, 9);
+    const walkSpeed = this.walkSpeed();
     const ax = input.axis();
     if (ax) this.face = ax;
     // Ground handling is snappy; in the air you keep most of your momentum.
@@ -332,18 +354,39 @@ export class Explorer {
     this.vx = approach(this.vx, target, this.onGround ? (ax ? 20 : 15) : 3.4, dt);
 
     this.coyote = this.onGround ? 0.11 : this.coyote - dt;
-    if (input.hit('thrust') && this.coyote > 0) {
-      // Constant jump height regardless of gravity keeps low-g worlds fun
-      // without making high-g ones unplayable.
-      this.vy = Math.sqrt(2 * g * clamp(1.5 * Math.pow(9.8 / g, 0.35), 0.6, 6));
+    if (input.hit('thrust') && this.coyote > 0 && this.jetFuel > 0.35) {
+      // A kick off the legs, then the suit pack does the rest. The height is
+      // roughly constant across gravities, and the pack is why.
+      const target = clamp(1.6 * Math.pow(9.8 / g, 0.35), 0.7, 6);
+      this.vy = Math.sqrt(2 * g * target * 0.4);
+      this.jetting = 0.5;
+      this.jetFuel = Math.max(0, this.jetFuel - 0.45);
       this.onGround = false; this.coyote = 0;
+      game?.onJump?.(this);
     }
+    if (this.jetting > 0) {
+      // Held only while rising: the pack trims a jump, it does not fly.
+      this.jetting = Math.max(0, this.jetting - dt);
+      if (this.vy > 0) this.vy += g * 1.15 * dt;
+    }
+    this.jetFuel = Math.min(1, this.jetFuel + dt * (this.onGround ? 0.75 : 0.12));
     if (!this.onGround) this.vy -= g * dt;
 
-    this.x = wrap(this.x + this.vx * dt, f.t.width);
+    // Anything more than a long stride higher has to be jumped, not walked
+    // through. Fissure walls and boulders become obstacles this way.
+    const nextX = wrap(this.x + this.vx * dt, f.t.width);
+    const standing = f.t.surfaceAt(this.x);
+    const ahead = f.t.surfaceAt(nextX);
+    if (this.onGround && ahead - standing > 0.7) {
+      this.vx = 0;
+      this.blocked = 0.25;
+    } else {
+      this.x = nextX;
+      this.blocked = Math.max(0, (this.blocked || 0) - dt);
+    }
     this.y += this.vy * dt;
 
-    const ground = f.t.heightAt(this.x) + 1;
+    const ground = f.t.surfaceAt(this.x);
     if (this.y <= ground) {
       if (!this.onGround && this.vy < -Math.max(14, 9 * Math.sqrt(g))) {
         // A hard fall costs suit margin, not a life.
@@ -379,6 +422,12 @@ export class Explorer {
     const w = [];
     const s = this.strain();
     const p = this.f.p;
+    // The margin is quoted with enough slack that noticing the warning, taking
+    // a couple of seconds to decide and then walking straight back still works.
+    const margin = this.returnMargin();
+    this.margin = margin;
+    if (margin < 8) w.push({ t: `RETURN NOW — ${Math.max(0, margin).toFixed(0)} s MARGIN`, s: 2 });
+    else if (margin < 22) w.push({ t: `TURN BACK — ${margin.toFixed(0)} s MARGIN`, s: 1 });
     if (s > 0.75) w.push({ t: 'SUIT ENVELOPE EXCEEDED', s: 2 });
     else if (s > 0.3) w.push({ t: 'SUIT UNDER LOAD', s: 1 });
     if (p.hazards.radiation > 0.4 * this.suit) w.push({ t: `RADIATION ${p.hazards.radiation.toFixed(2)} Sv/yr`, s: p.hazards.radiation > 1.6 * this.suit ? 2 : 1 });

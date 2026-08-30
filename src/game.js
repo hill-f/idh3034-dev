@@ -10,7 +10,7 @@ import { Renderer, INK, WARN } from './render.js';
 import { Hud } from './hud.js';
 import { Audio } from './audio.js';
 import { load, save, wipe } from './save.js';
-import { clamp, lerp, wrap, wrapDelta, commas, sig } from './util.js';
+import { clamp, lerp, wrap, wrapDelta, commas, sig, smoothstep, approach } from './util.js';
 
 const OVERLAY = document.getElementById('overlay');
 
@@ -61,6 +61,9 @@ export class Game {
     this.deadClock = 0;
     this.observe = new Map();
     this._toldAbout = new Set();
+    this.landingSite = null;
+    this.evaLocked = false;
+    this.ascending = false;
     this.formIndex = new Map(planet.bio.forms.map((f, i) => [f, i]));
     this.r.cam.x = this.lander.x;
     this.r.cam.y = this.lander.y;
@@ -131,8 +134,13 @@ export class Game {
     // Plume wash over anything living below.
     if (l.throttle > 0.25 && l.altitude < 90) this.disturbBelow(dt);
 
-    if (l.landed && inp.hit('eva')) this.startEva();
-    if (inp.hit('back') && l.landed) this.depart();
+    // Covers a lander that is already down when control is handed over.
+    if (l.landed && !this.landingSite) {
+      this.landingSite = { x: l.x, y: this.terrain.heightAt(l.x) };
+    }
+    if (l.landed && inp.hit('eva') && !this.ascending) this.startEva();
+    if (inp.hit('back') && !this.ascending) this.beginAscent();
+    if (this.ascending) this.flyAscent(dt);
 
     // Leaving: climb back to the top of the atmosphere.
     if (!l.landed && l.y >= this.terrain.ceiling * 0.985 && l.vy > 0 && this.t > 4) this.depart();
@@ -140,6 +148,7 @@ export class Game {
     if (l.dead && this.state === 'flight') { this.setState('lost'); this.deadClock = 0; this._lostShown = false; }
 
     this.audio.flight(l.throttle, this.flight.densityAt(l.altitude), l.speed);
+    this.updateSound();
     this.r.follow(l, this.terrain, dt, 'flight');
     if (l.throttle > 0.5) this.r.shake = Math.max(this.r.shake, 0.08 * l.throttle);
 
@@ -156,13 +165,17 @@ export class Game {
 
   updateEva(dt) {
     const inp = this.input, ex = this.explorer, l = this.lander;
+    ex.homeDist = Math.abs(wrapDelta(ex.x, l.x, this.terrain.width));
     ex.update(dt, inp, this);
+    // The update can end the EVA (life support gone), which clears the explorer.
+    if (this.explorer !== ex) return;
     this.updateCreatures(dt);
     this.observeCreatures(dt);
 
-    const d = Math.abs(wrapDelta(ex.x, l.x, this.terrain.width));
+    const d = ex.homeDist;
     if (d < 9 && inp.hit('eva')) this.endEva();
 
+    this.updateSound();
     this.r.follow(ex, this.terrain, dt, 'eva');
     this.hud.header(this.planet, this.survey, 'EVA');
     this.hud.flight(l, this.flight, this.ship);
@@ -174,6 +187,26 @@ export class Game {
     this.hud.hints(d < 9
       ? '<kbd>F</kbd> BOARD LANDER · <kbd>E</kbd> SURVEY SITE'
       : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP · <kbd>E</kbd> SURVEY · APPROACH LIFE SLOWLY');
+  }
+
+  // Music rises with altitude and gives way to whatever the planet itself
+  // sounds like as you come down; on foot it depends on how survivable it is.
+  updateSound() {
+    const a = this.audio;
+    if (this.state === 'eva') {
+      const ex = this.explorer;
+      const pressed = ex && (ex.strain() > 0.45 || (ex.margin ?? 999) < 30 ||
+                             this.planet.hazards.corrosive);
+      a.setMusic(pressed ? 'urgent' : 'eva', pressed ? 0.9 : 0.5);
+      a.ambience(this.flight.densityAt(0), this.planet.weather.wind);
+      return;
+    }
+    const alt = clamp(this.lander.altitude / Math.max(this.terrain.ceiling, 1), 0, 1);
+    // Full at the top of the atmosphere, gone by the time the ground is close.
+    const music = smoothstep(0.18, 0.72, alt);
+    a.setMusic('flight', music);
+    a.ambience(this.flight.densityAt(this.lander.altitude) * (1 - music * 0.6),
+               this.planet.weather.wind);
   }
 
   /* --------------------------------------------------------- creatures -- */
@@ -315,6 +348,8 @@ export class Game {
 
   onLanded(harshness, vDown) {
     this.stats.landings++;
+    // Recorded because it is the one patch of this world the survey has secured.
+    this.landingSite = { x: this.lander.x, y: this.terrain.heightAt(this.lander.x) };
     this.audio.thud();
     this.r.shake = 0.25 + harshness * 0.5;
     this.hud.say(harshness < 0.05
@@ -333,15 +368,24 @@ export class Game {
   }
 
   onEvaLost() {
-    this.impact += 4;
-    this.hud.say('LIFE SUPPORT EXHAUSTED — AUTO-RECALL', 3);
+    this.impact += 8;
+    this.evaLocked = true;
+    this.audio.alarm();
+    this.hud.say('LIFE SUPPORT EXHAUSTED — EMERGENCY RECALL, NO FURTHER EVA', 5);
     this.endEva(true);
   }
+
+  onJump(ex) { this.audio.jet(); }
 
   /* -------------------------------------------------------------- EVA --- */
   startEva() {
     const l = this.lander;
     if (!l.landed) return;
+    if (this.evaLocked) {
+      this.hud.say('SUIT RESERVE SPENT — NO FURTHER EVA ON THIS WORLD', 3.6);
+      this.audio.alarm();
+      return;
+    }
     const ex = new Explorer(this.flight, l.x + 12);
     if (ex.strain() > 1.4) {
       this.hud.say('SURFACE CONDITIONS EXCEED SUIT RATING — EVA REFUSED', 3.6);
@@ -361,8 +405,46 @@ export class Game {
     if (!forced) this.hud.say('BACK ABOARD', 2.2);
   }
 
+  /* ----------------------------------------------------------- ascent -- */
+
+  // Closing a survey from the menu still flies the ship out: the blast off is
+  // the best part, and skipping it to a summary screen throws it away.
+  beginAscent() {
+    const l = this.lander;
+    if (l.dead) return;
+    // Propellant actually has to be there. Roughly: kill the climb to the
+    // ceiling against gravity, plus a margin for the turn and the losses.
+    const climb = Math.max(this.terrain.ceiling - l.y, 0);
+    const need = Math.sqrt(2 * this.flight.g * climb) + this.flight.g * 6;
+    const dvPerUnit = 26 / 1.45;                    // see the burn rate in Lander.update
+    if (l.fuel * dvPerUnit < need * 1.05) {
+      this.impact += 6;
+      this.hud.say('INSUFFICIENT PROPELLANT — LANDER ABANDONED, ORBITER RECOVERY', 4);
+      this.audio.alarm();
+      this.depart();
+      return;
+    }
+    this.ascending = true;
+    this.hud.say('ASCENT — AUTOMATIC', 3.4);
+    this.audio.setMusic('flight', 0.8);
+  }
+
+  // Level the ship and hold full thrust until it is unambiguously leaving.
+  flyAscent(dt) {
+    const l = this.lander;
+    if (l.dead) { this.ascending = false; l.auto = false; return; }
+    l.auto = true;
+    this.r.shake = Math.max(this.r.shake, 0.1 + l.throttle * 0.1);
+    // Once it is high and climbing hard the outcome is not in doubt, and
+    // watching the last two kilometres adds nothing.
+    if (l.y > this.terrain.ceiling * 0.55 && l.vy > 25) { l.auto = false; this.depart(); }
+  }
+
   /* ---------------------------------------------------------- departure -- */
   depart() {
+    this.ascending = false;
+    if (this.lander) this.lander.auto = false;
+    this.audio.silence();
     // A training run is a simulation: it pays a flat stipend and never enters
     // the field catalogue.
     if (this.planet.synthetic) {
@@ -425,9 +507,11 @@ export class Game {
       r.drawLandingZones(this.terrain, this.lander);
       r.drawPrediction(this.lander, this.terrain, this.flight);
     }
+    r.drawProps(this.terrain, this.t);
     r.drawSites(this.terrain, this.t, this.explorer?.scanTarget || null);
     if (this.explorer) r.drawBearings(this.bearings());
     r.drawCreatures(this.terrain, this.planet, this.t);
+    r.drawLandingSite(this.landingSite, this.terrain, this.t);
     r.drawLander(this.lander, this.terrain, this.t);
     if (r.cam.z < 0.5 && !this.lander.dead) {
       r.circle(r.sx(this.lander.x), r.sy(this.lander.y), 16 + Math.sin(this.t * 3) * 2,
@@ -505,6 +589,8 @@ export class Game {
 
   /* ---------------------------------------------------------- screens --- */
   open(html, wire) {
+    this.audio.setMusic('menu', 1);
+    this.audio.silence();
     document.body.classList.add('sheet-open');
     document.body.classList.remove('alarm');
     OVERLAY.hidden = false;

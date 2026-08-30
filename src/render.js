@@ -6,6 +6,7 @@
 // far cheaper than canvas shadow blur and reads better at small sizes.
 
 import { clamp, lerp, wrap, wrapDelta, TAU } from './util.js';
+import { LANDER, LANDER_HEIGHT } from './ship.js';
 
 // The atmosphere layer is soft enough to composite at a third of screen
 // resolution, which is where most of its cost goes.
@@ -24,8 +25,8 @@ export function skyAccent(planet) {
   const top = Object.keys(g).sort((a, b) => g[b] - g[a])[0];
   const hue = { CO2: 28, N2: 186, O2: 196, CH4: 18, SO2: 48, H2: 268, He: 250,
                 NH3: 82, CO: 8, H2O: 200 }[top] ?? 170;
-  const sat = clamp(0.34 + Math.log10(P + 1e-4) * 0.07, 0.14, 0.48);
-  const light = clamp(0.115 + Math.log10(P + 1e-4) * 0.022, 0.035, 0.155);
+  const sat = clamp(0.36 + Math.log10(P + 1e-4) * 0.07, 0.16, 0.52);
+  const light = clamp(0.15 + Math.log10(P + 1e-4) * 0.026, 0.05, 0.21);
   return [hue, sat, light];
 }
 const hsl = (h, s, l, a = 1) => `hsla(${h},${(s * 100).toFixed(0)}%,${(l * 100).toFixed(0)}%,${a})`;
@@ -48,6 +49,9 @@ export class Renderer {
     this.c.width = this.w * dpr;
     this.c.height = this.h * dpr;
     this.dpr = dpr;
+    // Every stroke and label is expressed in these units. A fixed 1px line is a
+    // hairline on a large display; this keeps weights constant in apparent size.
+    this.px = clamp(Math.min(this.w, this.h) / 720, 1, 2.6);
   }
 
   /* ------------------------------------------------------- primitives --- */
@@ -68,15 +72,16 @@ export class Renderer {
   // Cheaper than shadowBlur and it survives being scaled down.
   glow(path, colour, width = 1.2, strength = 1) {
     const ctx = this.ctx;
+    const u = width * this.px;
     ctx.strokeStyle = colour;
-    ctx.globalAlpha = 0.085 * strength;
-    ctx.lineWidth = width * 4.5;
+    ctx.globalAlpha = 0.13 * strength;
+    ctx.lineWidth = u * 4.5;
     path();
-    ctx.globalAlpha = 0.20 * strength;
-    ctx.lineWidth = width * 2;
+    ctx.globalAlpha = 0.30 * strength;
+    ctx.lineWidth = u * 2.1;
     path();
     ctx.globalAlpha = strength;
-    ctx.lineWidth = width;
+    ctx.lineWidth = u;
     path();
     ctx.globalAlpha = 1;
   }
@@ -105,6 +110,8 @@ export class Renderer {
   text(str, x, y, { size = 11, colour = INK, align = 'left', alpha = 1, spacing = 1.6,
                     plate = true, glow = true } = {}) {
     const ctx = this.ctx;
+    size = Math.round(size * this.px);
+    spacing *= this.px;
     ctx.save();
     ctx.font = `${size}px "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace`;
     ctx.textAlign = 'left';
@@ -148,7 +155,7 @@ export class Renderer {
     // folds back onto itself and the terrain draws over its own far side.
     const zFloor = Math.max(0.02, this.w / (terrain.width * 0.98));
     const zTarget = mode === 'eva'
-      ? clamp(11.5 - alt * 0.06, 8, 13)
+      ? clamp(24 - alt * 0.5, 15, 26)
       : clamp(this.h * 0.42 / (alt + 90), zFloor, 3.1);
     const lead = mode === 'eva' ? 0.5 : 0.8;
     this.cam.tx = target.x + (target.vx || 0) * lead;
@@ -447,12 +454,20 @@ export class Renderer {
     const halfWorld = this.w / 2 / z;
     const x0 = this.cam.x - halfWorld - terrain.step * 2;
     const x1 = this.cam.x + halfWorld + terrain.step * 2;
-    // One point every couple of screen pixels is plenty; any more is fill cost
-    // for detail that cannot be seen.
-    const stepWorld = Math.max(terrain.step, 2.5 / z);
+    // One point every couple of screen pixels is plenty from the air. On foot the
+    // sampling has to be finer than the props themselves or the crust steps
+    // straight over a boulder it is supposed to be draped on.
+    const walking = z > 2.2;
+    const stepWorld = walking
+      ? clamp(2.0 / z, 0.12, terrain.step)
+      : Math.max(terrain.step, 2.5 / z);
 
+    // Close in, the crust traces the metre-scale props too, so what you walk
+    // over is what you see. From the air they are below the sampling rate.
     const pts = [];
-    for (let x = x0; x <= x1; x += stepWorld) pts.push(this.sx(x), this.sy(terrain.heightAt(x)));
+    for (let x = x0; x <= x1; x += stepWorld) {
+      pts.push(this.sx(x), this.sy(walking ? terrain.surfaceAt(x) : terrain.heightAt(x)));
+    }
 
     // A parallax ridge behind the real ground gives the horizon some depth.
     const back = [];
@@ -472,8 +487,8 @@ export class Renderer {
     const seaY = terrain.seaLevel > 0 ? this.sy(terrain.seaLevel) : null;
     if (seaY !== null && seaY < this.h + 40) {
       const wg = ctx.createLinearGradient(0, seaY, 0, Math.min(seaY + this.h * 0.6, this.h + 40));
-      wg.addColorStop(0, 'rgba(46,132,158,0.55)');
-      wg.addColorStop(1, 'rgba(10,44,60,0.85)');
+      wg.addColorStop(0, 'rgba(72,176,206,0.6)');
+      wg.addColorStop(1, 'rgba(16,62,84,0.88)');
       ctx.fillStyle = wg;
       ctx.fillRect(0, Math.max(seaY, -40), this.w, this.h + 40 - Math.max(seaY, -40));
     }
@@ -490,19 +505,19 @@ export class Renderer {
     let topPix = this.h;
     for (let i = 1; i < pts.length; i += 2) if (pts[i] < topPix) topPix = pts[i];
     const gg = ctx.createLinearGradient(0, topPix, 0, Math.min(topPix + this.h * 0.75, this.h + 40));
-    gg.addColorStop(0, '#0a1f1b');
-    gg.addColorStop(0.35, '#061310');
-    gg.addColorStop(1, '#020708');
+    gg.addColorStop(0, '#1a4038');
+    gg.addColorStop(0.30, '#0f2a25');
+    gg.addColorStop(1, '#061412');
     ctx.fillStyle = gg;
     ctx.fill();
 
     // Sparse interior hatching gives the ground body without costing much.
     ctx.save();
     ctx.clip();
-    ctx.globalAlpha = 0.085 * clamp(1.4 - this.cam.z * 0.5, 0.25, 1);
+    ctx.globalAlpha = 0.16 * clamp(1.4 - this.cam.z * 0.5, 0.3, 1);
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 1;
-    const spacing = 32;
+    ctx.lineWidth = this.px;
+    const spacing = 30 * this.px;
     ctx.beginPath();
     const off = wrap(-this.cam.x * z, spacing);
     for (let px = off - this.h; px < this.w + this.h; px += spacing) {
@@ -516,9 +531,9 @@ export class Renderer {
     // Horizon haze: a faint band hugging the ground line, so an airless world
     // still separates from the sky.
     ctx.save();
-    ctx.globalAlpha = 0.07;
+    ctx.globalAlpha = 0.10;
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 14 * this.px;
     ctx.beginPath();
     ctx.moveTo(pts[0], pts[1]);
     for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
@@ -528,21 +543,22 @@ export class Renderer {
     // Two passes rather than three: the crust is by far the longest path on
     // screen and the widest halo pass is the one nobody can see.
     const crust = this.poly(pts);
-    ctx.strokeStyle = '#a9ffdb';
-    ctx.globalAlpha = 0.26;
-    ctx.lineWidth = 3.4;
+    ctx.strokeStyle = '#8effcf';
+    ctx.globalAlpha = 0.30;
+    ctx.lineWidth = 6 * this.px;
     crust();
+    ctx.strokeStyle = '#d8fff0';
     ctx.globalAlpha = 1;
-    ctx.lineWidth = 1.35;
+    ctx.lineWidth = 2.1 * this.px;
     crust();
 
     // Close in, scatter deterministic surface detail along the crust so the
     // ground has grain to walk over rather than being one clean curve.
     if (this.cam.z > 1.2) {
       const detail = clamp((this.cam.z - 1.2) / 1.4, 0, 1);
-      ctx.globalAlpha = 0.62 * detail;
-      ctx.strokeStyle = 'rgba(125,243,192,0.7)';
-      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.8 * detail;
+      ctx.strokeStyle = 'rgba(168,255,214,0.9)';
+      ctx.lineWidth = 1.2 * this.px;
       ctx.beginPath();
       const gap = 2.4;                                    // metres between stones
       const i0 = Math.floor(x0 / gap), i1 = Math.ceil(x1 / gap);
@@ -553,7 +569,7 @@ export class Renderer {
         const f = (k >>> 8) / 16777216;
         if (f > 0.5) continue;
         const x = i * gap + (f - 0.25) * gap;
-        const py = this.sy(terrain.heightAt(x)) + 1.5;
+        const py = this.sy(walking ? terrain.surfaceAt(x) : terrain.heightAt(x)) + 1.5 * this.px;
         const px = this.sx(x);
         const sz = (0.22 + f * 1.4) * this.cam.z;
         ctx.moveTo(px - sz, py + sz * 0.45);
@@ -571,7 +587,7 @@ export class Renderer {
     if (seaY !== null && seaY > -40 && seaY < this.h + 40) {
       let run = null;
       const flush = () => {
-        if (run && run.length >= 4) this.glow(this.poly(run), '#78d8f0', 1, 0.8);
+        if (run && run.length >= 4) this.glow(this.poly(run), '#a8ecff', 1.5, 0.95);
         run = null;
       };
       for (let px = -10; px <= this.w + 10; px += 7) {
@@ -584,6 +600,95 @@ export class Renderer {
     }
   }
 
+  // Prop decoration: the shading and shadow that make a boulder read as a rock
+  // rather than a bump in the ground line.
+  drawProps(terrain, t) {
+    if (this.cam.z < 2.2) return;
+    const ctx = this.ctx;
+    const half = this.w / 2 / this.cam.z;
+    const M = this.cam.z;
+    ctx.save();
+    for (const p of terrain.props) {
+      const dx = wrapDelta(this.cam.x, p.x, terrain.width);
+      if (Math.abs(dx) > half + p.w * 2) continue;
+      const px = this.sx(p.x);
+      // The foot of the prop is the ground it stands on, not the crust it lifts.
+      const py = this.sy(terrain.surfaceAt(p.x) - p.hgt);
+      const w = p.w * M, hgt = p.hgt * M;
+      if (Math.abs(hgt) < 3) continue;
+
+      if (p.kind === 'fissure') {
+        // The dip in the crust is the fissure; all this adds is the shadowed
+        // wall inside it and a lip on each side.
+        const floor = this.sy(terrain.surfaceAt(p.x));
+        ctx.globalAlpha = 0.5;
+        ctx.strokeStyle = 'rgba(2,10,9,0.9)';
+        ctx.lineWidth = 3 * this.px;
+        ctx.beginPath();
+        for (let k = -1; k <= 1; k += 0.25) {
+          const wx = p.x + k * p.w * 0.8;
+          ctx.moveTo(this.sx(wx), this.sy(terrain.surfaceAt(wx)));
+          ctx.lineTo(this.sx(wx), floor);
+        }
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        this.glow(() => {
+          ctx.beginPath();
+          ctx.moveTo(this.sx(p.x - p.w * 1.3), this.sy(terrain.surfaceAt(p.x - p.w * 1.3)));
+          ctx.lineTo(this.sx(p.x - p.w * 0.95), this.sy(terrain.surfaceAt(p.x - p.w * 0.95)));
+          ctx.moveTo(this.sx(p.x + p.w * 0.95), this.sy(terrain.surfaceAt(p.x + p.w * 0.95)));
+          ctx.lineTo(this.sx(p.x + p.w * 1.3), this.sy(terrain.surfaceAt(p.x + p.w * 1.3)));
+          ctx.stroke();
+        }, 'rgba(168,255,214,0.85)', 1.2, 0.9);
+        continue;
+      }
+
+      // Everything else is a raised mass: a facet line and a ground shadow.
+      const top = py - hgt;
+      ctx.globalAlpha = 0.30;
+      ctx.fillStyle = '#02100d';
+      ctx.beginPath();
+      ctx.ellipse(px + w * 0.35, py + 1.5 * this.px, w * 1.1, w * 0.22, 0, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      const jag = 0.35 + p.seed * 0.5;
+      this.glow(() => {
+        ctx.beginPath();
+        if (p.kind === 'spire') {
+          ctx.moveTo(px - w * 0.55, py);
+          ctx.lineTo(px - w * 0.2, top);
+          ctx.lineTo(px + w * 0.28, top + hgt * 0.18);
+          ctx.lineTo(px + w * 0.55, py);
+        } else if (p.kind === 'ridge') {
+          ctx.moveTo(px - w, py);
+          ctx.lineTo(px - w * 0.4, top);
+          ctx.lineTo(px + w * 0.1, top - hgt * 0.12);
+          ctx.lineTo(px + w * 0.6, top * jag + py * (1 - jag));
+          ctx.lineTo(px + w, py);
+        } else if (p.kind === 'mound' || p.kind === 'hummock') {
+          ctx.moveTo(px - w, py);
+          ctx.quadraticCurveTo(px, top - hgt * 0.3, px + w, py);
+        } else {
+          ctx.moveTo(px - w, py);
+          ctx.lineTo(px - w * (0.5 + jag * 0.3), top);
+          ctx.lineTo(px + w * jag, top - hgt * 0.1);
+          ctx.lineTo(px + w, py);
+        }
+        ctx.stroke();
+      }, 'rgba(196,255,226,0.95)', 1.2, 1);
+      // One interior facet, for volume.
+      if (w > 9) {
+        this.glow(() => {
+          ctx.beginPath();
+          ctx.moveTo(px - w * 0.3, py);
+          ctx.lineTo(px - w * (0.5 + jag * 0.3) + w * 0.25, top + hgt * 0.2);
+          ctx.stroke();
+        }, 'rgba(125,243,192,0.55)', 1, 0.5);
+      }
+    }
+    ctx.restore();
+  }
+
   drawSites(terrain, t, near) {
     const ctx = this.ctx;
     // Below this scale the glyphs are unreadable specks, so they fade out.
@@ -592,16 +697,16 @@ export class Renderer {
     for (const s of terrain.sites) {
       const px = this.sx(s.x);
       if (px < -60 || px > this.w + 60) continue;
-      const py = this.sy(terrain.heightAt(s.x));
-      const col = s.scanned ? 'rgba(125,243,192,0.5)' : WARN;
+      const py = this.sy(this.cam.z > 2.2 ? terrain.surfaceAt(s.x) : terrain.heightAt(s.x));
+      const col = s.scanned ? 'rgba(125,243,192,0.55)' : WARN;
       const pulse = s.scanned ? 1 : 0.75 + 0.25 * Math.sin(t * 3 + s.index);
-      const r = 6;
+      const r = 6 * this.px * clamp(this.cam.z / 2.2, 1, 2.6);
       ctx.globalAlpha = pulse * vis;
-      this.glyph(s.glyph, px, py - 9, r, col);
+      this.glyph(s.glyph, px, py - r * 1.5, r, col);
       ctx.globalAlpha = 1;
       if (near === s) {
-        this.text(s.label, px, py - 70, { size: 11, colour: WARN, align: 'center' });
-        if (!s.scanned) this.text('HOLD [E] TO SURVEY', px, py - 54,
+        this.text(s.label, px, py - r * 3 - 34 * this.px, { size: 11, colour: WARN, align: 'center' });
+        if (!s.scanned) this.text('HOLD [E] TO SURVEY', px, py - r * 3 - 18 * this.px,
                                   { size: 9.5, colour: 'rgba(125,243,192,0.85)', align: 'center' });
       }
     }
@@ -681,27 +786,25 @@ export class Renderer {
   drawLander(l, terrain, t) {
     const ctx = this.ctx;
     const px = this.sx(l.x), py = this.sy(l.y);
-    const z = this.cam.z;
-    // The lander is drawn at true scale, so from the top of the atmosphere it is
-    // genuinely a speck and the locator ring is what you steer by.
-    const S = clamp(4.6 * z, 0.9, 17);
-    const tiny = S < 3.2;
+    const M = this.cam.z;                       // pixels per metre
+    const G = LANDER;
+    const tall = LANDER_HEIGHT * M;             // on-screen height
 
-    // Exhaust first so the ship sits on top of it.
+    // Exhaust first so the ship sits on top of its own plume.
     for (const e of l.exhaust) {
       const ex = this.sx(e.x), ey = this.sy(e.y);
       const k = 1 - e.age / e.life;
-      ctx.globalAlpha = k * 0.6;
-      ctx.fillStyle = k > 0.6 ? '#dffff2' : k > 0.3 ? INK : 'rgba(125,243,192,0.5)';
-      const s = clamp(k * 2.6 * z, 0.6, 5);
-      ctx.fillRect(ex - s / 2, ey - s / 2, s, s);
+      ctx.globalAlpha = k * 0.7;
+      ctx.fillStyle = k > 0.6 ? '#f2fffa' : k > 0.3 ? '#b6ffdf' : 'rgba(125,243,192,0.6)';
+      const sz = clamp(k * 2.6 * M, 1 * this.px, 7 * this.px);
+      ctx.fillRect(ex - sz / 2, ey - sz / 2, sz, sz);
     }
     ctx.globalAlpha = 1;
 
     // Descent trail.
-    if (l.trail.length > 3 && z < 1.0) {
-      ctx.globalAlpha = 0.18;
-      ctx.strokeStyle = INK; ctx.lineWidth = 1;
+    if (l.trail.length > 3 && M < 1.0) {
+      ctx.globalAlpha = 0.22;
+      ctx.strokeStyle = INK; ctx.lineWidth = this.px;
       ctx.beginPath();
       let prev = null;
       for (const q of l.trail) {
@@ -716,13 +819,12 @@ export class Renderer {
     }
 
     if (l.dead) {
-      // Debris burst.
       const age = clamp(l.deadAge || 0, 0, 1.4);
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * TAU + 0.3;
         const d = age * 130 * (0.4 + (i % 5) * 0.18);
         this.line(px, py, px + Math.cos(a) * d, py - Math.sin(a) * d * 0.7,
-                  ALARM, 1.2, clamp(1.3 - age, 0, 1));
+                  ALARM, 1.4, clamp(1.3 - age, 0, 1));
       }
       return;
     }
@@ -730,70 +832,142 @@ export class Renderer {
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(-l.angle);
-    const col = l.alarm ? ALARM : INK;
+    const col = l.alarm ? ALARM : '#c9ffe8';
 
-    // Hull: a crew can with a descent stage and splayed legs.
-    this.glow(() => {
-      ctx.beginPath();
-      ctx.moveTo(0, -S * 1.5);
-      ctx.lineTo(S * 0.78, -S * 0.35);
-      ctx.lineTo(S * 0.6, S * 0.55);
-      ctx.lineTo(-S * 0.6, S * 0.55);
-      ctx.lineTo(-S * 0.78, -S * 0.35);
-      ctx.closePath();
-      ctx.stroke();
-    }, col, 1.45, 1);
-
-    if (tiny) {
-      // Below a few pixels the legs and window are noise; keep the silhouette.
+    if (tall < 7) {
+      // Too far away for structure: a bright chevron and, if lit, a flame.
+      const r = Math.max(2.2 * this.px, tall);
+      this.glow(() => {
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 1.4); ctx.lineTo(r * 0.8, r * 0.4);
+        ctx.lineTo(-r * 0.8, r * 0.4); ctx.closePath();
+        ctx.stroke();
+      }, col, 1.2, 1);
       if (l.throttle > 0.03) {
-        this.glow(() => {
-          ctx.beginPath();
-          ctx.moveTo(0, S * 0.9);
-          ctx.lineTo(0, S * (1.6 + l.throttle * 3.2));
-          ctx.stroke();
-        }, '#e7fff6', 1, 0.8);
+        this.glow(() => { ctx.beginPath(); ctx.moveTo(0, r * 0.5);
+          ctx.lineTo(0, r * (1.2 + l.throttle * 3)); ctx.stroke(); }, '#f2fffa', 1.1, 0.9);
       }
       ctx.restore();
       return;
     }
 
+    // Full structure, laid out in metres from the footpad plane at y = 0.
+    const bodyBase = -G.legH * M, bodyTop = -(G.legH + G.bodyH) * M;
+    const noseTop = -(G.legH + G.bodyH + G.nose) * M;
+    const bw = G.bodyW * M, ls = G.legSpread * M;
+
+    // Descent stage and crew can.
     this.glow(() => {
       ctx.beginPath();
-      ctx.moveTo(-S * 0.6, S * 0.55); ctx.lineTo(-S * 1.25, S * 1.5);
-      ctx.moveTo(S * 0.6, S * 0.55); ctx.lineTo(S * 1.25, S * 1.5);
-      ctx.moveTo(-S * 1.5, S * 1.5); ctx.lineTo(-S * 1.0, S * 1.5);
-      ctx.moveTo(S * 1.0, S * 1.5); ctx.lineTo(S * 1.5, S * 1.5);
-      ctx.moveTo(-S * 0.42, S * 0.55); ctx.lineTo(-S * 0.42, S * 0.95);
-      ctx.moveTo(S * 0.42, S * 0.55); ctx.lineTo(S * 0.42, S * 0.95);
+      ctx.moveTo(0, noseTop);
+      ctx.lineTo(bw * 0.62, bodyTop + G.nose * M * 0.25);
+      ctx.lineTo(bw, bodyTop);
+      ctx.lineTo(bw, bodyBase);
+      ctx.lineTo(-bw, bodyBase);
+      ctx.lineTo(-bw, bodyTop);
+      ctx.lineTo(-bw * 0.62, bodyTop + G.nose * M * 0.25);
+      ctx.closePath();
       ctx.stroke();
-    }, col, 1, 0.9);
+    }, col, 1.5, 1);
 
-    // Cabin window.
-    this.glow(() => { ctx.beginPath(); ctx.arc(0, -S * 0.55, S * 0.24, 0, TAU); ctx.stroke(); }, col, 0.9, 0.8);
+    // A belt line and the cabin window.
+    this.glow(() => {
+      ctx.beginPath();
+      ctx.moveTo(-bw, bodyTop + (bodyBase - bodyTop) * 0.42);
+      ctx.lineTo(bw, bodyTop + (bodyBase - bodyTop) * 0.42);
+      ctx.stroke();
+    }, col, 1, 0.6);
+    this.glow(() => {
+      ctx.beginPath();
+      ctx.arc(0, bodyTop + (bodyBase - bodyTop) * 0.26, bw * 0.3, 0, TAU);
+      ctx.stroke();
+    }, col, 1.2, 0.9);
 
-    // Flame.
+    // Legs and footpads, meeting the ground exactly at y = 0.
+    this.glow(() => {
+      ctx.beginPath();
+      for (const sgn of [-1, 1]) {
+        ctx.moveTo(sgn * bw * 0.75, bodyBase);
+        ctx.lineTo(sgn * ls, 0);
+        ctx.moveTo(sgn * (ls - bw * 0.34), 0);
+        ctx.lineTo(sgn * (ls + bw * 0.34), 0);
+        // Bracing strut.
+        ctx.moveTo(sgn * bw * 0.75, bodyBase + (0 - bodyBase) * 0.42);
+        ctx.lineTo(sgn * ls * 0.86, bodyBase * 0.12);
+      }
+      ctx.stroke();
+    }, col, 1.4, 1);
+
+    // Engine bell.
+    this.glow(() => {
+      ctx.beginPath();
+      ctx.moveTo(-bw * 0.34, bodyBase);
+      ctx.lineTo(-bw * 0.5, bodyBase + G.legH * M * 0.42);
+      ctx.lineTo(bw * 0.5, bodyBase + G.legH * M * 0.42);
+      ctx.lineTo(bw * 0.34, bodyBase);
+      ctx.stroke();
+    }, col, 1.2, 0.85);
+
     if (l.throttle > 0.03) {
-      const fl = S * (1.2 + l.throttle * 3.4) * (0.82 + Math.random() * 0.36);
+      const flame = (G.legH * 0.5 + l.throttle * 5.5) * M * (0.82 + Math.random() * 0.36);
+      const mouth = bodyBase + G.legH * M * 0.42;
       this.glow(() => {
         ctx.beginPath();
-        ctx.moveTo(-S * 0.34, S * 0.9);
-        ctx.lineTo(0, S * 0.9 + fl);
-        ctx.lineTo(S * 0.34, S * 0.9);
+        ctx.moveTo(-bw * 0.42, mouth);
+        ctx.lineTo(0, mouth + flame);
+        ctx.lineTo(bw * 0.42, mouth);
         ctx.stroke();
-      }, '#e7fff6', 1.3, 0.7 + l.throttle * 0.3);
+      }, '#f2fffa', 1.5, 0.75 + l.throttle * 0.25);
     }
     ctx.restore();
 
-    // Prograde marker and the point the current trajectory reaches the ground.
-    if (!l.landed && z > 0.2) {
+    // Prograde marker.
+    if (!l.landed && M > 0.2) {
       const sp = Math.hypot(l.vx, l.vy);
       if (sp > 1.5) {
-        const k = clamp(28 + sp * 0.6, 20, 90);
+        const k = clamp(28 + sp * 0.6, 20, 90) * this.px;
         const nx = l.vx / sp, ny = l.vy / sp;
-        this.line(px + nx * 14, py - ny * 14, px + nx * k, py - ny * k, DIM, 1, 0.8);
-        this.circle(px + nx * k, py - ny * k, 3, DIM, 1, 0.8);
+        this.line(px + nx * 14 * this.px, py - ny * 14 * this.px,
+                  px + nx * k, py - ny * k, 'rgba(125,243,192,0.55)', 1, 0.9);
+        this.circle(px + nx * k, py - ny * k, 3 * this.px, 'rgba(125,243,192,0.55)', 1, 0.9);
       }
+    }
+  }
+
+  // The footprint the lander is standing on. Marked because it is the one piece
+  // of ground on this world the survey has actually secured.
+  drawLandingSite(site, terrain, t) {
+    if (!site || this.cam.z < 0.5) return;
+    const ctx = this.ctx;
+    const rMetres = 6;
+    const rx = rMetres * this.cam.z;
+    if (rx < 10) return;
+    const pulse = 0.55 + 0.45 * Math.sin(t * 1.6);
+    const lift = 0.35;                       // the ring sits just off the dirt
+
+    // Traced over the terrain rather than drawn flat, so it lies on a slope the
+    // way a painted marking would.
+    const ring = [];
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * TAU;
+      const wx = site.x + Math.cos(a) * rMetres;
+      const depth = Math.sin(a) * rMetres * 0.28;   // foreshortened minor axis
+      ring.push(this.sx(wx), this.sy(terrain.heightAt(wx) + lift) - depth * this.cam.z);
+    }
+    this.glow(this.poly(ring, true), 'rgba(255,194,87,0.8)', 1.1, 0.42 + pulse * 0.34);
+
+    for (let i = 0; i < 4; i++) {
+      const a = i * (TAU / 4) + Math.PI / 4;
+      const wx = site.x + Math.cos(a) * rMetres;
+      const ex = this.sx(wx);
+      const ey = this.sy(terrain.heightAt(wx) + lift) - Math.sin(a) * rMetres * 0.28 * this.cam.z;
+      this.line(ex, ey, ex + Math.cos(a) * 7 * this.px,
+                ey - Math.sin(a) * 7 * this.px * 0.28, WARN, 1.1, 0.75);
+    }
+    if (this.cam.z > 1.4) {
+      this.text('LANDING SITE', this.sx(site.x),
+                this.sy(terrain.heightAt(site.x)) + rx * 0.30 + 18 * this.px,
+                { size: 8.5, colour: WARN, align: 'center', alpha: 0.85 });
     }
   }
 
@@ -872,46 +1046,139 @@ export class Renderer {
   drawExplorer(ex, terrain, t) {
     const ctx = this.ctx;
     const px = this.sx(ex.x), py = this.sy(ex.y);
-    const S = clamp(0.95 * this.cam.z, 7, 17);
+    const M = this.cam.z;                 // pixels per metre
+    const H = 1.9 * M;                    // a suited person, boots to helmet
+
     for (const d of ex.dust) {
       const k = 1 - d.age / d.life;
-      ctx.globalAlpha = k * 0.4;
+      ctx.globalAlpha = k * 0.5;
       ctx.fillStyle = INK;
-      ctx.fillRect(this.sx(d.x), this.sy(d.y), 1.5, 1.5);
+      const sz = 1.6 * this.px;
+      ctx.fillRect(this.sx(d.x), this.sy(d.y), sz, sz);
     }
     ctx.globalAlpha = 1;
-    const col = ex.alarm ? ALARM : INK;
-    const step = Math.sin(t * 9) * (Math.abs(ex.vx) > 0.5 && ex.onGround ? 1 : 0);
+
+    const col = ex.alarm ? ALARM : '#d3ffec';
+    const face = ex.face;
+    const stride = ex.onGround && Math.abs(ex.vx) > 0.5 ? Math.sin(t * 9) : 0;
+    const tuck = ex.onGround ? 0 : 0.35;   // legs draw up in flight
+
     ctx.save();
     ctx.translate(px, py);
+    ctx.scale(face, 1);                    // the suit faces the way it walks
+
+    // Proportions as fractions of standing height, measured up from the boots.
+    const hip = -H * 0.46, shoulder = -H * 0.78, neck = -H * 0.83;
+    const headR = H * 0.115, headY = -H * 0.895;
+
+    // Life-support pack, behind the shoulders.
     this.glow(() => {
       ctx.beginPath();
-      ctx.arc(0, -S * 2.2, S * 0.62, 0, TAU);                       // helmet
-      ctx.moveTo(0, -S * 1.6); ctx.lineTo(0, -S * 0.5);             // torso
-      ctx.moveTo(0, -S * 0.5); ctx.lineTo(-S * 0.5 * (1 + step), 0);
-      ctx.moveTo(0, -S * 0.5); ctx.lineTo(S * 0.5 * (1 - step), 0);
-      ctx.moveTo(0, -S * 1.35); ctx.lineTo(-S * 0.7, -S * 0.85);
-      ctx.moveTo(0, -S * 1.35); ctx.lineTo(S * 0.7, -S * 0.85);
+      ctx.moveTo(-H * 0.10, shoulder + H * 0.02);
+      ctx.lineTo(-H * 0.27, shoulder + H * 0.04);
+      ctx.lineTo(-H * 0.27, hip + H * 0.04);
+      ctx.lineTo(-H * 0.10, hip);
+      ctx.closePath();
       ctx.stroke();
-    }, col, 1.5, 1);
-    // Helmet lamp: the blinking light that says a person is down there.
-    const blink = 0.55 + 0.45 * Math.sin(t * 4.4);
-    ctx.globalAlpha = blink;
-    ctx.fillStyle = '#eafff6';
-    ctx.beginPath(); ctx.arc(ex.face * S * 0.5, -S * 2.3, S * 0.22, 0, TAU); ctx.fill();
-    ctx.globalAlpha = blink * 0.13;
-    const lamp = ctx.createRadialGradient(ex.face * S * 0.5, -S * 2.3, 0, ex.face * S * 0.5, -S * 2.3, S * 5);
-    lamp.addColorStop(0, 'rgba(215,255,240,0.7)');
-    lamp.addColorStop(1, 'rgba(215,255,240,0)');
-    ctx.fillStyle = lamp;
-    ctx.beginPath(); ctx.arc(ex.face * S * 0.5, -S * 2.3, S * 5, 0, TAU); ctx.fill();
-    ctx.globalAlpha = 1;
+    }, col, 1.2, 0.85);
+
+    // Torso: a suit is bulkier than a stick.
+    this.glow(() => {
+      ctx.beginPath();
+      ctx.moveTo(-H * 0.11, shoulder);
+      ctx.lineTo(H * 0.12, shoulder);
+      ctx.lineTo(H * 0.13, hip);
+      ctx.lineTo(-H * 0.12, hip);
+      ctx.closePath();
+      ctx.stroke();
+    }, col, 1.4, 1);
+
+    // Legs, boots on the ground.
+    this.glow(() => {
+      ctx.beginPath();
+      for (const sgn of [-1, 1]) {
+        const swing = stride * sgn * H * 0.13;
+        const kneeX = sgn * H * 0.055 + swing * 0.5;
+        const kneeY = hip + H * 0.24 - tuck * H * 0.10;
+        const footX = sgn * H * 0.06 + swing;
+        const footY = -tuck * H * 0.26;
+        ctx.moveTo(sgn * H * 0.06, hip);
+        ctx.lineTo(kneeX, kneeY);
+        ctx.lineTo(footX, footY);
+        ctx.lineTo(footX + H * 0.07, footY);      // boot
+      }
+      ctx.stroke();
+    }, col, 1.3, 1);
+
+    // Arms; the leading arm swings opposite the leading leg.
+    this.glow(() => {
+      ctx.beginPath();
+      for (const sgn of [-1, 1]) {
+        const swing = -stride * sgn * H * 0.10;
+        ctx.moveTo(sgn * H * 0.09, shoulder + H * 0.02);
+        ctx.lineTo(sgn * H * 0.15 + swing, shoulder + H * 0.16);
+        ctx.lineTo(sgn * H * 0.13 + swing * 1.6, hip - H * 0.02);
+      }
+      ctx.stroke();
+    }, col, 1.2, 0.95);
+
+    // Helmet, with a visor facing forward.
+    this.glow(() => {
+      ctx.beginPath();
+      ctx.arc(0, headY, headR, 0, TAU);
+      ctx.moveTo(-H * 0.05, neck);
+      ctx.lineTo(H * 0.05, neck);
+      ctx.stroke();
+    }, col, 1.4, 1);
+    this.glow(() => {
+      ctx.beginPath();
+      ctx.arc(headR * 0.18, headY, headR * 0.66, -1.15, 1.15);
+      ctx.stroke();
+    }, col, 1.1, 0.7);
+
+    // Suit thrusters: the reason a jump goes as high as it does.
+    if (ex.jetting > 0) {
+      const k = clamp(ex.jetting / 0.5, 0, 1);
+      const plume = H * (0.22 + 0.5 * k) * (0.75 + Math.random() * 0.5);
+      this.glow(() => {
+        ctx.beginPath();
+        for (const sgn of [-1, 1]) {
+          const nx = -H * 0.185 + sgn * H * 0.055;
+          ctx.moveTo(nx, hip + H * 0.05);
+          ctx.lineTo(nx - H * 0.03, hip + H * 0.05 + plume);
+        }
+        ctx.stroke();
+      }, '#f2fffa', 1.5, 0.7 + k * 0.3);
+      ctx.globalAlpha = 0.25 * k;
+      ctx.fillStyle = 'rgba(210,255,240,0.7)';
+      ctx.beginPath();
+      ctx.ellipse(-H * 0.185, hip + H * 0.05 + plume * 0.5, H * 0.10, plume * 0.55, 0, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
     ctx.restore();
 
+    // Helmet lamp: the blinking light that says a person is down there.
+    const blink = 0.55 + 0.45 * Math.sin(t * 4.4);
+    const lampX = px + face * headR * 0.7, lampY = py + headY;
+    ctx.globalAlpha = blink;
+    ctx.fillStyle = '#f4fffb';
+    ctx.beginPath(); ctx.arc(lampX, lampY, Math.max(1.4 * this.px, headR * 0.3), 0, TAU); ctx.fill();
+    ctx.globalAlpha = blink * 0.16;
+    const reach = Math.max(H * 5, 40 * this.px);
+    const lamp = ctx.createRadialGradient(lampX, lampY, 0, lampX, lampY, reach);
+    lamp.addColorStop(0, 'rgba(215,255,240,0.85)');
+    lamp.addColorStop(1, 'rgba(215,255,240,0)');
+    ctx.fillStyle = lamp;
+    ctx.beginPath(); ctx.arc(lampX, lampY, reach, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+
     if (ex.scanProgress > 0 && ex.scanTarget) {
-      const sxp = this.sx(ex.scanTarget.x), syp = this.sy(terrain.heightAt(ex.scanTarget.x)) - 9;
-      ctx.strokeStyle = WARN; ctx.lineWidth = 2; ctx.globalAlpha = 0.9;
-      ctx.beginPath(); ctx.arc(sxp, syp, 13, -Math.PI / 2, -Math.PI / 2 + ex.scanProgress * TAU); ctx.stroke();
+      const sxp = this.sx(ex.scanTarget.x), syp = this.sy(terrain.heightAt(ex.scanTarget.x)) - 9 * this.px;
+      ctx.strokeStyle = WARN; ctx.lineWidth = 2.4 * this.px; ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.arc(sxp, syp, 15 * this.px, -Math.PI / 2, -Math.PI / 2 + ex.scanProgress * TAU);
+      ctx.stroke();
       ctx.globalAlpha = 1;
     }
   }

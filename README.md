@@ -79,10 +79,32 @@ the record.
    close, and the dashed arc shows where the current trajectory ends up.
 4. **Walk.** Instruments that need ground contact deploy on the pad. Everything
    else — stratigraphy, hand-specimen mineralogy, pigments, organisms — is on
-   foot, at surveyed sites and by watching things move.
-5. **Leave.** Climb back to the top of the atmosphere, or lift off and press
-   `Esc`. The debrief pays out on what you collected, scaled by how little
-   damage you did.
+   foot, at surveyed sites and by watching things move. On foot the world is
+   read at human scale, and metre-scale features that were below the sampling
+   rate from the air — boulders, spires, pressure ridges, fissures — become
+   things to climb over, jump across and fall into. The suit's pack is what
+   makes a jump go as high as it does; you can see it fire.
+5. **Watch your margin.** Life support drains faster the more hostile the world,
+   and the panel quotes the seconds of slack you have left once the walk home is
+   paid for. It starts asking you to turn back with enough margin that noticing,
+   thinking about it and then walking straight back still works. Run it to zero
+   and the suit reserve gets you home, but you are finished on that world.
+6. **Leave.** Climb back to the top of the atmosphere, or press `Esc` and the
+   ship flies itself out — closing a survey from a menu should still be a blast
+   off. It uses real propellant: with an empty tank the lander is abandoned and
+   the orbiter comes for you instead. The debrief pays out on what you
+   collected, scaled by how little damage you did.
+
+## Sound
+
+Everything is synthesised at runtime — there is nothing to download. A small
+generative engine plays a different bed depending on where you are: one for the
+menus, one that rises with altitude and gives way to the planet itself as you
+descend, and one on foot that turns urgent when the suit is under load, the air
+is corrosive, or the walk home has stopped comfortably fitting inside your
+remaining life support. What the planet sounds like follows its own physics:
+air density decides how much of the engine reaches you, and a vacuum world is
+silent apart from the hull.
 
 ## The point
 
@@ -132,6 +154,12 @@ So the readouts cannot contradict each other:
   hides the surface, and aurora only appear where a global field and a flaring
   star can produce them. Ground seen from altitude washes toward the sky colour
   in proportion to how much air is between you and it.
+- **Scale is honest.** The lander, the astronaut and the ground are all drawn
+  at true size against the same metre. The camera scale runs from one
+  circumference in frame at the top of the exosphere to reading individual
+  stones on final approach, and the lander's footpads touch the ground the
+  physics is standing on, because the drawing and the collision share the same
+  geometry.
 - **Life** needs a liquid solvent, an energy source and time. Oxygenic
   photosynthesis is a late and contingent invention; when it happens, O₂ and O₃
   appear in the spectrum and a reflectance edge appears on the ground.

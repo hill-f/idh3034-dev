@@ -18,6 +18,7 @@ export class Hud {
       att: $('v-att'), twr: $('v-twr'), gee: $('v-gee'), q: $('v-q'),
       eva: $('p-eva'), o2: $('b-o2'), o2V: $('v-o2'), strain: $('b-strain'),
       strainV: $('v-strain'), suit: $('v-suit'), toship: $('v-toship'),
+      margin: $('v-margin'),
       env: $('env'), sci: $('sci'), sciCount: $('sci-count'), todo: $('todo'),
       impact: $('b-impact'), impactV: $('v-impact'), impactNote: $('impact-note'),
       warns: $('warns'), hints: $('hints'), ticker: $('ticker'), tickerText: $('ticker-text'),
@@ -91,6 +92,11 @@ export class Hud {
     this.bar(e.strain, e.strainV, st, `${Math.round(st * 100)}%`, st > 0.7 ? 'alarm' : 'warn');
     e.suit.textContent = String(ex.suit);
     e.toship.textContent = `${Math.round(distToShip)} m`;
+    const m = ex.margin ?? 999;
+    const txt = m > 900 ? '—' : `${Math.max(0, Math.round(m))} s`;
+    if (e.margin.textContent !== txt) e.margin.textContent = txt;
+    const cls = m < 8 ? 'bad' : m < 22 ? 'warn' : '';
+    if (e.margin._c !== cls) { e.margin.className = `val ${cls}`; e.margin._c = cls; }
   }
   hideEva() { this.el.eva.hidden = true; }
 

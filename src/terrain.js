@@ -56,6 +56,8 @@ const FEATURE_LIB = {
   shore:     { label: 'SHORELINE',          glyph: 'shore',   data: ['hydroSample'] },
 };
 
+const io_seismic = (planet) => planet.interior.seismicity;
+
 export function generateTerrain(planet) {
   const rng = new RNG(hashSeed(planet.seed + ':terrain'));
   const geo = planet.geo, hydro = planet.hydro;
@@ -224,6 +226,60 @@ export function generateTerrain(planet) {
     }
   }
 
+  /* ------------------------------------------------------------- props -- */
+  // Metre-scale features. They are invisible from flight altitude and are the
+  // reason walking somewhere is different from flying over it: things to climb,
+  // jump, drop into and look at.
+  const props = [];
+  const addProp = (kind, count, make) => {
+    for (let k = 0; k < count; k++) {
+      const x = rng.range(0, width);
+      if (seaLevel > 0 && h[Math.floor(wrap(x / (width / N), N))] < seaLevel) continue;
+      props.push({ kind, x, ...make() });
+    }
+  };
+  if (planet.body.hasSurface) {
+    const dens = clamp(width / 130, 40, 110);
+    // Nothing here is wider than the lander's leg spread, so a set-down
+    // straddles the rubble rather than perching on it.
+    addProp('boulder', Math.round(dens * (1.5 + geo.craterDensity)), () => ({
+      w: rng.range(0.9, 2.4), hgt: rng.range(0.7, 2.4), seed: rng.float(),
+    }));
+    addProp('mound', Math.round(dens * 0.7), () => ({
+      w: rng.range(2.0, 5.0), hgt: rng.range(0.4, 1.3), seed: rng.float(),
+    }));
+    if (planet.weather.wind > 20 && geo.dunes) {
+      addProp('spire', Math.round(dens * 0.5), () => ({
+        w: rng.range(0.8, 2.0), hgt: rng.range(2.2, 6.5), seed: rng.float(),
+      }));
+    }
+    if (io_seismic(planet) > 0.3) {
+      // Shallow enough that a suit jump always gets back out.
+      addProp('fissure', Math.round(dens * 0.5), () => ({
+        w: rng.range(1.4, 3.2), hgt: -rng.range(1.2, 2.1), seed: rng.float(),
+      }));
+    }
+    if (geo.permafrost || hydro.frozen) {
+      addProp('hummock', Math.round(dens * 0.6), () => ({
+        w: rng.range(2.0, 5.0), hgt: rng.range(0.5, 1.6), seed: rng.float(),
+      }));
+    }
+    if (geo.lava) {
+      addProp('ridge', Math.round(dens * 0.4), () => ({
+        w: rng.range(2.5, 6.0), hgt: rng.range(1.2, 3.2), seed: rng.float(),
+      }));
+    }
+  }
+  props.sort((a, b) => a.x - b.x);
+  // Bucketed so a lookup touches only the handful of props near x rather than
+  // all of them — this runs per walking step and per crust sample.
+  const BUCKET = 80;
+  const propBuckets = Array.from({ length: Math.ceil(width / BUCKET) + 1 }, () => []);
+  for (const p of props) {
+    const lo = Math.floor((p.x - p.w) / BUCKET), hi2 = Math.floor((p.x + p.w) / BUCKET);
+    for (let b = lo; b <= hi2; b++) propBuckets[wrap(b, propBuckets.length)].push(p);
+  }
+
   const maxH = hi;
   // Playable sky: deep enough that entry is a real descent, shallow enough that
   // the propellant budget of a stock lander comfortably covers it. The training
@@ -235,7 +291,7 @@ export function generateTerrain(planet) {
 
   return {
     n: N, width, step, h, slope, seaLevel, maxH, ceiling, sites, creatures,
-    volcanoes, craters,
+    volcanoes, craters, props, propBuckets, bucketSize: BUCKET,
     regionName: coinName(rng) + ' ' + rng.pick(['PLANITIA', 'TERRA', 'CHASMA', 'REGIO',
                                                 'MARE', 'DORSA', 'FOSSAE', 'MONTES']),
 
@@ -244,6 +300,26 @@ export function generateTerrain(planet) {
       const i = Math.floor(t), f = t - i;
       return lerp(this.h[i], this.h[(i + 1) % N], f);
     },
+    // Height contributed by metre-scale props at x. Positive lifts the surface
+    // (something to climb or jump), negative cuts into it (something to fall in).
+    propAt(x) {
+      let d = 0;
+      const bucket = this.propBuckets[wrap(Math.floor(x / this.bucketSize), this.propBuckets.length)];
+      for (const p of bucket) {
+        const dx = wrapDelta(p.x, x, this.width);
+        if (Math.abs(dx) > p.w) continue;
+        const t = dx / p.w;
+        // A raised cosine: rounded, zero-sloped at the edges so it blends into
+        // the ground instead of meeting it at a corner. Voids cut more sharply.
+        d += p.hgt < 0
+          ? p.hgt * Math.pow(Math.cos(t * Math.PI / 2), 1.5)
+          : p.hgt * 0.5 * (1 + Math.cos(t * Math.PI));
+      }
+      return d;
+    },
+    // What a person on foot actually stands on.
+    surfaceAt(x) { return this.heightAt(x) + this.propAt(x); },
+
     slopeAt(x) {
       const d = this.step * 2;
       return (this.heightAt(x + d) - this.heightAt(x - d)) / (2 * d);

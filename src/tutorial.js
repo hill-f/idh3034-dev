@@ -200,8 +200,8 @@ export const STEPS = [
   {
     id: 'leave',
     title: 'CLOSE THE SURVEY',
-    body: 'Press F beside the lander to board, W to lift off, and Esc to close the survey. ' +
-          'You keep what you measured, less whatever damage you did.',
+    body: 'Press F beside the lander to board, then Esc to close the survey — the ship flies ' +
+          'itself out. You keep what you measured, less whatever damage you did.',
     done: (tu, g) => g.state === 'debrief',
   },
 ];
