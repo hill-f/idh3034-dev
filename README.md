@@ -50,14 +50,27 @@ from the title screen at any time.
 
 The scene is a dark instrument display, and that is exactly the kind of image
 that disappears on a bright panel in a lit room. **Brightness is on `[` and `]`
-while you fly**, and there is a full display panel on the title screen with four
-sliders — brightness, how light the planet's own surfaces are drawn, stroke
-weight (raise it on a large or high-density screen), and the strength of the CRT
-scanlines and vignette, which can be turned off entirely. The settings persist.
+while you fly**, and there is a display panel on the title screen and in the
+`Esc` menu with four sliders — brightness, how light the planet's own surfaces
+are drawn, stroke weight (raise it on a large or high-density screen), and the
+strength of the scanlines and vignette, which can be turned off entirely. There
+is also a **MAXIMUM LEGIBILITY** preset. The settings persist.
 
 The defaults are set well above where the aesthetic would put them, on the view
 that a game you cannot read is not a game. Turn them down if you want the moodier
 picture back.
+
+**Nothing is layered over the canvas.** The scanlines and vignette are drawn into
+the frame itself rather than by a blended element on top of it: a `mix-blend-mode`
+layer above a `<canvas>` is the one thing in the page that can swallow the whole
+scene depending on the browser's compositing path, and no amount of adjusting the
+scene's own colours can rescue it when that happens.
+
+If the picture is still wrong, the display panel has a **TEST PATTERN** — a
+labelled greyscale ramp painted straight onto the canvas. If those bars are
+invisible, the canvas is not reaching the screen and the problem is compositing,
+not the palette. If they are visible, the sliders can reach whatever your display
+needs.
 
 ## Controls
 
@@ -69,7 +82,7 @@ picture back.
 | `Q` | auto-level |
 | `F` | disembark / board the lander |
 | `E` | survey the site you are standing at (hold) |
-| `Esc` | close the survey — the ship flies itself out |
+| `Esc` | pause menu — resume, leave the planet, refit, catalogue, display |
 | `[` `]` | screen brightness |
 | `U` / `C` | refit / field catalogue |
 | `M` | mute |
@@ -108,13 +121,14 @@ the record.
 5. **Watch your margin.** Life support drains faster the more hostile the world,
    and the panel quotes the seconds of slack you have left once the walk home is
    paid for. It starts asking you to turn back with enough margin that noticing,
-   thinking about it and then walking straight back still works. Standing beside
-   the lander recharges the suit from the ship, so a survey is a series of trips
-   outward rather than one timed run. Run the margin to zero and the reserve gets
-   you home, but you are finished on that world.
-6. **Leave.** Climb back to the top of the atmosphere, or press `Esc` and the
-   ship flies itself out — closing a survey from a menu should still be a blast
-   off. It uses real propellant: with an empty tank the lander is abandoned and
+   thinking about it and then walking straight back still works. Fit a **suit
+   umbilical** at the refit bench and standing beside the lander recharges life
+   support from the ship, which turns a survey from one timed walk into a series
+   of trips outward. Run the margin to zero and the reserve gets you home, but
+   you are finished on that world.
+6. **Leave.** Climb back to the top of the atmosphere, or open the `Esc` menu and
+   choose to leave — the ship then flies itself out, because closing a survey
+   from a menu should still be a blast off. It uses real propellant: with an empty tank the lander is abandoned and
    the orbiter comes for you instead. The debrief pays out on what you
    collected, scaled by how little damage you did.
 

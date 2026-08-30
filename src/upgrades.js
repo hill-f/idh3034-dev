@@ -28,6 +28,12 @@ export const UPGRADES = {
     desc: 'Pressure the airframe tolerates. Sets how deep an atmosphere you can enter.',
     levels: [4, 12, 30, 90, 260], cost: [0, 130, 290, 670, 1430],
   },
+  umbilical: {
+    label: 'SUIT UMBILICAL', unit: 'tier',
+    desc: 'A line from the lander that recharges life support while you stand beside it. ' +
+          'Turns one timed walk into a series of trips outward.',
+    levels: [0, 1, 2], cost: [0, 240, 640],
+  },
   suit: {
     label: 'EVA SUIT', unit: 'index',
     desc: 'Thermal, pressure and radiation tolerance on foot, and time outside.',

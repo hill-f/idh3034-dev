@@ -331,6 +331,7 @@ export class Explorer {
     this.scanProgress = 0;
     this.jetting = 0;          // seconds of suit-thruster burn remaining
     this.jetFuel = 1;          // 0..1, refills on the ground
+    this.umbilical = stat(flight.ship, 'umbilical');
     this.warnings = [];
     this.dead = false;
     this.dust = [];
@@ -415,11 +416,12 @@ export class Explorer {
       this.y = ground; this.vy = 0; this.onGround = true;
     } else if (this.y > ground + 0.4) this.onGround = false;
 
-    // Standing at the lander is an umbilical: the suit recharges from the ship,
-    // so a survey is a series of trips out rather than one timed run.
-    if ((this.homeDist ?? 1e9) < 11) {
+    // With the umbilical fitted, standing at the lander recharges the suit from
+    // the ship, so a survey becomes a series of trips out rather than one run.
+    const reach = this.umbilical > 1 ? 18 : 11;
+    if (this.umbilical > 0 && (this.homeDist ?? 1e9) < reach) {
       const was = this.oxygen;
-      this.oxygen = Math.min(this.oxygenMax, this.oxygen + dt * 34);
+      this.oxygen = Math.min(this.oxygenMax, this.oxygen + dt * (this.umbilical > 1 ? 40 : 22));
       this.jetFuel = Math.min(1, this.jetFuel + dt * 1.2);
       this.recharging = this.oxygen > was + 1e-6;
     } else {

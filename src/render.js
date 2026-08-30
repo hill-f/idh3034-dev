@@ -1187,13 +1187,91 @@ export class Renderer {
   // Applied last, over everything: a flat additive lift is what actually rescues
   // a dark scene on a bright panel, and one full-screen rect is cheap.
   applyExposure() {
+    const ctx = this.ctx;
     const e = display.exposure;
-    if (e <= 0.01) return;
+    if (e > 0.01) {
+      // Additive: lifts the blacks, which is what actually rescues a dark scene
+      // on a bright panel. At the top of the range it should be unmissable.
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgb(${Math.round(e * 34)},${Math.round(e * 46)},${Math.round(e * 42)})`;
+      ctx.fillRect(0, 0, this.w, this.h);
+      ctx.restore();
+    }
+  }
+
+  // Scanlines and vignette, drawn into the scene. Keeping them here rather than
+  // in a blended element over the canvas means there is nothing between the
+  // rendered frame and the viewer. The overlay is static, so it is rendered once
+  // and blitted — three full-screen fills a frame is real time in software.
+  crtOverlay() {
+    const k = display.crt;
+    const key = `${this.w}x${this.h}x${k.toFixed(2)}x${this.dpr}`;
+    if (this._crtKey === key) return this._crt;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(this.w * this.dpr));
+    c.height = Math.max(1, Math.round(this.h * this.dpr));
+    const g = c.getContext('2d');
+    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.globalAlpha = 0.17 * k;
+    g.fillStyle = '#000';
+    for (let y = 0; y < this.h; y += 3) g.fillRect(0, y, this.w, 1);
+    g.globalAlpha = 1;
+    const cx = this.w / 2, cy = this.h * 0.48;
+    const R = Math.max(this.w, this.h) * 0.80;
+    const vg = g.createRadialGradient(cx, cy, R * 0.66, cx, cy, R);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(0.85, `rgba(0,0,0,${(0.16 * k).toFixed(3)})`);
+    vg.addColorStop(1, `rgba(0,0,0,${(0.46 * k).toFixed(3)})`);
+    g.fillStyle = vg;
+    g.fillRect(0, 0, this.w, this.h);
+    this._crt = c;
+    this._crtKey = key;
+    return c;
+  }
+
+  drawCrt() {
+    if (display.crt <= 0.02) return;
     const ctx = this.ctx;
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = `rgb(${Math.round(e * 20)},${Math.round(e * 29)},${Math.round(e * 26)})`;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.crtOverlay(), 0, 0);
+    ctx.restore();
+  }
+
+  // A labelled ramp painted straight onto the canvas. If this is invisible, the
+  // problem is the canvas reaching the screen at all, not the scene's palette.
+  drawTestPattern() {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, this.w, this.h);
+    const steps = 8;
+    const bw = this.w / steps;
+    for (let i = 0; i < steps; i++) {
+      const v = Math.round((i / (steps - 1)) * 255);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(i * bw, this.h * 0.12, bw, this.h * 0.30);
+      ctx.fillStyle = i > steps / 2 ? '#000' : '#fff';
+      ctx.font = `${Math.round(13 * this.px)}px ui-monospace, monospace`;
+      ctx.fillText(String(v), i * bw + 8 * this.px, this.h * 0.12 + 20 * this.px);
+    }
+    // The colours the scene is actually drawn in.
+    const swatch = [['SKY', '#3a2418'], ['GROUND', '#2a6659'], ['CRUST', '#d8fff0'],
+                    ['INK', INK], ['MARKER', WARN], ['ALARM', ALARM]];
+    swatch.forEach(([name, col], i) => {
+      const w = this.w / swatch.length;
+      ctx.fillStyle = col;
+      ctx.fillRect(i * w, this.h * 0.50, w, this.h * 0.22);
+      ctx.fillStyle = '#000';
+      ctx.font = `${Math.round(12 * this.px)}px ui-monospace, monospace`;
+      ctx.fillText(name, i * w + 8 * this.px, this.h * 0.50 + 18 * this.px);
+    });
+    this.text('IF THESE BARS ARE INVISIBLE THE CANVAS IS NOT REACHING THE SCREEN',
+              this.w / 2, this.h * 0.80, { size: 12, align: 'center', colour: '#ffffff' });
+    this.text('IF YOU CAN SEE THEM, RAISE BRIGHTNESS AND GROUND AND SKY UNTIL THE SCENE MATCHES',
+              this.w / 2, this.h * 0.86, { size: 10, align: 'center', colour: INK });
     ctx.restore();
   }
 

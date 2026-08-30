@@ -66,6 +66,7 @@ export class Game {
     this.landingSite = null;
     this.landingClass = null;
     this.evaLocked = false;
+    this.paused = false;
     this.ascending = false;
     this.formIndex = new Map(planet.bio.forms.map((f, i) => [f, i]));
     this.r.cam.x = this.lander.x;
@@ -114,6 +115,7 @@ export class Game {
     this.flight && (this.flight._t = this.t);
     const inp = this.input;
 
+    if (this.paused) { this.hud.tickTicker(performance.now() / 1000); return; }
     if (this.state === 'flight') this.updateFlight(dt);
     else if (this.state === 'eva') this.updateEva(dt);
     if (this.state === 'flight' || this.state === 'eva') this.updateTutorial(dt);
@@ -144,7 +146,7 @@ export class Game {
     }
     this.brightnessKeys();
     if (l.landed && inp.hit('eva') && !this.ascending) this.startEva();
-    if (inp.hit('back') && !this.ascending) this.beginAscent();
+    if (inp.hit('back') && !this.ascending) this.showFlightMenu();
     if (this.ascending) this.flyAscent(dt);
 
     // Leaving: climb back to the top of the atmosphere.
@@ -164,7 +166,7 @@ export class Game {
     this.hud.impact(this.impact);
     this.hud.warnings(l.warnings);
     this.hud.hints(l.landed
-      ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> DEPART · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS'
+      ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> MENU · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS'
       : '<kbd>W</kbd> THRUST · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>SHIFT</kbd>+<kbd>A</kbd><kbd>D</kbd> SLIDE · <kbd>Q</kbd> LEVEL · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS');
   }
 
@@ -178,8 +180,9 @@ export class Game {
     this.observeCreatures(dt);
 
     this.brightnessKeys();
+    if (inp.hit('back')) this.showFlightMenu();
     const d = ex.homeDist;
-    if (d < 9 && inp.hit('eva')) this.endEva();
+    if (d < 11 && inp.hit('eva')) this.endEva();
 
     this.updateSound();
     this.r.follow(ex, this.terrain, dt, 'eva');
@@ -192,7 +195,7 @@ export class Game {
     this.hud.warnings(ex.warnings);
     this.hud.hints(d < 11
       ? '<kbd>F</kbd> BOARD LANDER · SUIT RECHARGING FROM SHIP'
-      : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP · <kbd>E</kbd> SURVEY · APPROACH LIFE SLOWLY');
+      : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP · <kbd>E</kbd> SURVEY · <kbd>ESC</kbd> MENU');
   }
 
   // Music rises with altitude and gives way to whatever the planet itself
@@ -424,6 +427,47 @@ export class Game {
     if (!forced) this.hud.say('BACK ABOARD', 2.2);
   }
 
+  // The pause menu. Leaving the planet is chosen here, and then the ship flies
+  // itself out — the departure is worth watching, the decision is not.
+  showFlightMenu() {
+    if (!this.planet || this.paused) return;
+    this.paused = true;
+    const s = this.survey;
+    const onFoot = this.state === 'eva';
+    const l = this.lander;
+    const climb = Math.max(this.terrain.ceiling - l.y, 0);
+    const need = Math.sqrt(2 * this.flight.g * climb) + this.flight.g * 6;
+    const dry = l.fuel * (26 / 1.45) < need * 1.05;
+    const back = () => { this.close(); this.paused = false; };
+    this.open(`
+      <h1 style="font-size:clamp(16px,2.6vmin,26px)">${this.planet.name.toUpperCase()}
+        <small>${this.planet.designation} · SURVEY ${s.count} / ${s.total} · DISTURBANCE ${Math.round(this.impact)}%</small></h1>
+      <p class="lede">${onFoot
+        ? 'You are outside. The lander leaves when you are back aboard.'
+        : dry
+          ? 'Not enough propellant left to fly out. Closing the survey now means abandoning the lander for orbiter recovery.'
+          : 'Closing the survey hands the controls to the ascent autopilot and flies you out.'}</p>
+      <div class="btnrow">
+        <button class="btn" data-a="resume">RESUME</button>
+        <button class="btn ${onFoot ? 'ghost' : ''}" data-a="leave" ${onFoot ? 'disabled' : ''}>
+          ${dry ? 'ABANDON LANDER AND CLOSE' : 'LEAVE PLANET'}</button>
+        <button class="btn ghost" data-a="refit">REFIT</button>
+        <button class="btn ghost" data-a="log">FIELD CATALOGUE</button>
+        <button class="btn ghost" data-a="display">DISPLAY</button>
+      </div>`, (root) => {
+      root.onclick = (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'resume') back();
+        if (a === 'leave') { back(); this.beginAscent(); }
+        if (a === 'refit') this.showRefit(() => this.showFlightMenuAgain());
+        if (a === 'log') this.showCatalog(() => this.showFlightMenuAgain());
+        if (a === 'display') this.showDisplay(() => this.showFlightMenuAgain());
+      };
+    });
+  }
+
+  showFlightMenuAgain() { this.close(); this.paused = false; this.showFlightMenu(); }
+
   /* ----------------------------------------------------------- ascent -- */
 
   // Closing a survey from the menu still flies the ship out: the blast off is
@@ -461,6 +505,7 @@ export class Game {
 
   /* ---------------------------------------------------------- departure -- */
   depart() {
+    this.paused = false;
     this.ascending = false;
     if (this.lander) this.lander.auto = false;
     this.audio.silence();
@@ -527,6 +572,7 @@ export class Game {
   /* -------------------------------------------------------- rendering --- */
   render(dt) {
     const r = this.r;
+    if (this.testPattern) { r.begin(); r.drawTestPattern(); return; }
     if (!this.planet) { this.renderIdle(); return; }
     r.begin();
     r.worldW = this.terrain.width;
@@ -553,6 +599,8 @@ export class Game {
     if (this.explorer) r.drawExplorer(this.explorer, this.terrain, this.t);
     this.drawAltimeter();
     r.applyExposure();
+    r.drawCrt();
+    if (this.testPattern) r.drawTestPattern();
   }
 
   // Where to walk next: the lander, and the nearest site still owing a reading.
@@ -929,6 +977,8 @@ export class Game {
       </div>
       <div class="btnrow">
         <button class="btn" data-a="back">DONE</button>
+        <button class="btn ghost" data-a="max">MAXIMUM LEGIBILITY</button>
+        <button class="btn ghost" data-a="test">TEST PATTERN</button>
         <button class="btn ghost" data-a="reset">RESET</button>
       </div>`, (root) => {
       const sync = () => {
@@ -954,10 +1004,36 @@ export class Game {
       root.onclick = (e) => {
         const a = e.target.closest('[data-a]')?.dataset.a;
         if (a === 'reset') { resetDisplay(); this.r.resize(); this.showDisplay(back); }
+        if (a === 'max') {
+          // Leans on the source colours more than the flat lift, which keeps the
+          // strokes contrasty instead of washing everything to the same grey.
+          setDisplay({ exposure: 1.5, contrast: 2.0, weight: 1.8, crt: 0 });
+          this.r.resize();
+          this.showDisplay(back);
+        }
+        if (a === 'test') this.showTestPattern(() => this.showDisplay(back));
         if (a === 'back') { this.close(); back(); }
       };
       sync();
     });
+  }
+
+  // Nothing is drawn over the canvas for this: if the bars below are invisible
+  // then the canvas is not reaching the screen, which is a different problem
+  // from the scene being too dark, and worth being able to tell apart.
+  showTestPattern(back) {
+    this.close();
+    this.testPattern = true;
+    const done = () => {
+      this.testPattern = false;
+      window.removeEventListener('keydown', done);
+      window.removeEventListener('pointerdown', done);
+      back();
+    };
+    setTimeout(() => {
+      window.addEventListener('keydown', done, { once: true });
+      window.addEventListener('pointerdown', done, { once: true });
+    }, 250);
   }
 
   showCatalog(back) {
