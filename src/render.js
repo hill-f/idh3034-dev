@@ -6,6 +6,7 @@
 // far cheaper than canvas shadow blur and reads better at small sizes.
 
 import { clamp, lerp, wrap, wrapDelta, TAU } from './util.js';
+import { hashSeed } from './rng.js';
 import { LANDER, LANDER_HEIGHT } from './ship.js';
 import { display, lift } from './display.js';
 
@@ -30,7 +31,90 @@ export function skyAccent(planet) {
   const light = clamp(0.15 + Math.log10(P + 1e-4) * 0.026, 0.05, 0.21);
   return [hue, sat, light];
 }
+
+// What the ground is made of decides what it looks like. The mineralogy the
+// generator already produces is the input; nothing here is rolled separately,
+// so a world whose readout says NATIVE IRON and HEMATITE is the rust-coloured
+// one and a basalt plain is the dark one.
+//
+// Hue and pattern vary; brightness does not. This is a phosphor console and the
+// whole legibility budget lives in the luminance ramp, so composition shifts the
+// hue and the saturation and touches nothing else. That is what makes it safe to
+// let a material go most of the way to its own colour: an iron world is properly
+// rust-coloured and a basalt plain properly dark green-grey, and both are read
+// off exactly the same brightness ramp as everything else.
+const MATERIALS = [
+  { pattern: 'lava',     hue: 20,  sat: 0.66, blend: 0.95, loose: false,
+    is: (g, p) => p.climate.tSurf > 1100 || g.soil === 'FUSED CRUST' },
+  // Frozen ground is not an ice sheet: permafrost alone leaves rock at the
+  // surface, and counting it made nearly half of all worlds read as ice.
+  { pattern: 'ice',      hue: 199, sat: 0.42, blend: 0.92, loose: false,
+    is: (g) => g.glaciers || g.minerals.some((m) => /ICE|FROST|CLATHRATE|HYDRATE/.test(m)) },
+  { pattern: 'regolith', hue: 16,  sat: 0.52, blend: 0.92, loose: true,
+    is: (g) => g.minerals.some((m) => /IRON|KAMACITE|TROILITE|SULPHIDE|HEMATITE|JAROSITE/.test(m)) },
+  { pattern: 'stipple',  hue: 30,  sat: 0.30, blend: 0.90, loose: true,
+    is: (g) => g.minerals.some((m) => /GRAPHITE|DIAMOND|CARBIDE|THOLIN|TAR/i.test(m)) },
+  { pattern: 'salt',     hue: 52,  sat: 0.22, blend: 0.90, loose: true,
+    is: (g) => g.minerals.some((m) => /HALITE|PERCHLORATE|SULPHATE|GYPSUM|KIESERITE/.test(m)) },
+  { pattern: 'basalt',   hue: 158, sat: 0.26, blend: 0.85, loose: false,
+    is: (g) => g.minerals.some((m) => /BASALT|OLIVINE|PYROXENE|OBSIDIAN|TEPHRA/.test(m)) },
+  { pattern: 'strata',   hue: 74,  sat: 0.40, blend: 0.85, loose: false,
+    is: (g) => g.minerals.some((m) => /CLAY|SMECTITE|SERPENTINE|CARBONATE/.test(m)) },
+  { pattern: 'regolith', hue: 172, sat: 0.30, blend: 0.40, loose: true,
+    is: () => true },                                   // plain silicate rock
+];
+
+export function crustStyle(planet) {
+  const g = planet.geo;
+  if (!planet.body.hasSurface) {
+    // No crust to have a colour: this is the cloud deck, and it takes the
+    // atmosphere's own accent rather than a mineral one.
+    const [hue, sat] = skyAccent(planet);
+    return { hue, sat: sat * 0.8, pattern: 'deck', blend: 1, molten: 0, deck: true };
+  }
+  const m = MATERIALS.find((c) => c.is(g, planet)) ?? MATERIALS[MATERIALS.length - 1];
+  // Dunes and bedding are surface expressions laid over the material, and they
+  // only cover it where there is loose material to move. Wind does not bury a
+  // glacier or a lava field in sand, and letting it try made every second world
+  // look the same — the colour still comes from the rock underneath either way.
+  const pattern = m.loose && g.dunes ? 'dune'
+    : g.layering === 'WELL-BEDDED SEQUENCES' && m.pattern === 'regolith' ? 'strata'
+    : m.pattern;
+  // Organic haze and tars warm the whole surface a little, and a small per-world
+  // offset keeps two basalt plains from being the same basalt plain.
+  const jitter = (hash01(hashSeed(planet.seed + ':crust')) - 0.5) * 18;
+  const hue = lerpHue(168, m.hue - (g.organics || 0) * 10 + jitter, m.blend);
+  return {
+    hue, sat: lerp(0.44, m.sat, m.blend) * (0.9 + hash01(hashSeed(planet.seed + ':sat')) * 0.25),
+    pattern, blend: m.blend, deck: false,
+    molten: clamp((planet.climate.tSurf - 900) / 500, 0, 1),
+  };
+}
+
+// Hues are angles: interpolating 350 -> 10 the long way round runs through the
+// whole wheel and lands on a colour neither end asked for.
+function lerpHue(a, b, t) {
+  let d = ((b - a) % 360 + 540) % 360 - 180;
+  return ((a + d * t) % 360 + 360) % 360;
+}
+
 const hsl = (h, s, l, a = 1) => `hsla(${h},${(s * 100).toFixed(0)}%,${(l * 100).toFixed(0)}%,${a})`;
+
+// Round a spacing up to the nearest 1, 2 or 5 times a power of ten, so drawn
+// intervals land on numbers a person would have chosen.
+function niceStep(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1e-6))));
+  const n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+
+// A deterministic 0..1 from an integer, so surface detail is pinned to its own
+// patch of ground and does not shimmer as the camera moves.
+function hash01(i) {
+  let k = Math.imul(i ^ (i >>> 15), 0x2c1b3c6d) >>> 0;
+  k = Math.imul(k ^ (k >>> 12), 0x297a2d39) >>> 0;
+  return (k >>> 8) / 16777216;
+}
 
 export class Renderer {
   constructor(canvas) {
@@ -472,6 +556,8 @@ export class Renderer {
   drawTerrain(terrain, planet, t) {
     const ctx = this.ctx;
     const z = this.cam.z;
+    const mat = this._mat && this._matFor === planet ? this._mat
+      : (this._matFor = planet, this._mat = crustStyle(planet));
     const halfWorld = this.w / 2 / z;
     const x0 = this.cam.x - halfWorld - terrain.step * 2;
     const x1 = this.cam.x + halfWorld + terrain.step * 2;
@@ -525,31 +611,25 @@ export class Renderer {
     // body rather than a hole cut out of the sky.
     let topPix = this.h;
     for (let i = 1; i < pts.length; i += 2) if (pts[i] < topPix) topPix = pts[i];
+    // The luminance ramp is fixed; only the hue and saturation come from the
+    // mineralogy, so no world can be composed into being unreadable.
+    const H = mat.hue, S = mat.sat;
     if (display.flat) {
-      ctx.fillStyle = hsl(167, 0.44, lift(0.16));
+      ctx.fillStyle = hsl(H, S, lift(0.16));
     } else {
       const gg = ctx.createLinearGradient(0, topPix, 0, Math.min(topPix + this.h * 0.75, this.h + 40));
-      gg.addColorStop(0, hsl(166, 0.42, lift(0.185)));
-      gg.addColorStop(0.30, hsl(168, 0.45, lift(0.115)));
-      gg.addColorStop(1, hsl(172, 0.48, lift(0.048)));
+      gg.addColorStop(0, hsl(H, S * 0.95, lift(0.185)));
+      gg.addColorStop(0.30, hsl(H + 3, S, lift(0.115)));
+      gg.addColorStop(1, hsl(H + 7, S * 1.1, lift(0.048)));
       ctx.fillStyle = gg;
     }
     ctx.fill();
 
-    // Sparse interior hatching gives the ground body without costing much.
+    // Interior texture. Which pattern it is comes from what the ground is made
+    // of; it is clipped to the body, so it costs one path either way.
     ctx.save();
     ctx.clip();
-    ctx.globalAlpha = 0.16 * clamp(1.4 - this.cam.z * 0.5, 0.3, 1);
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = this.px;
-    const spacing = 30 * this.px;
-    ctx.beginPath();
-    const off = wrap(-this.cam.x * z, spacing);
-    for (let px = off - this.h; px < this.w + this.h; px += spacing) {
-      ctx.moveTo(px, this.h + 40);
-      ctx.lineTo(px + this.h + 40, -40);
-    }
-    ctx.stroke();
+    this.crustPattern(mat, terrain, pts, x0, x1, z);
     ctx.restore();
     ctx.globalAlpha = 1;
 
@@ -565,24 +645,40 @@ export class Renderer {
     ctx.stroke();
     ctx.restore();
 
+    // A deck is not a crust and must not be drawn as one: no hard edge, no
+    // stones, no shoreline. What it gets is soft banding that says "this goes
+    // on down and it is not somewhere you can stand".
+    if (mat.deck) {
+      this.drawDeckEdge(pts, H, S, t);
+      return;
+    }
+
     // Two passes rather than three: the crust is by far the longest path on
     // screen and the widest halo pass is the one nobody can see.
     const crust = this.poly(pts);
-    ctx.strokeStyle = '#8effcf';
+    ctx.strokeStyle = hsl(H, Math.min(S + 0.2, 0.75), lift(0.62));
     ctx.globalAlpha = 0.30;
     ctx.lineWidth = 6 * this.px;
     crust();
-    ctx.strokeStyle = '#d8fff0';
+    // The bright core line stays close to white whatever the rock is: it is the
+    // one edge the player reads altitude and slope from.
+    ctx.strokeStyle = hsl(H, Math.min(S * 0.5, 0.3), lift(0.88));
     ctx.globalAlpha = 1;
     ctx.lineWidth = 2.1 * this.px;
     crust();
+    // Molten ground glows along that edge rather than being painted bright.
+    if (mat.molten > 0.02) {
+      ctx.strokeStyle = `hsla(26,90%,60%,${(0.5 * mat.molten).toFixed(2)})`;
+      ctx.lineWidth = 3.4 * this.px;
+      crust();
+    }
 
     // Close in, scatter deterministic surface detail along the crust so the
     // ground has grain to walk over rather than being one clean curve.
     if (this.cam.z > 1.2) {
       const detail = clamp((this.cam.z - 1.2) / 1.4, 0, 1);
       ctx.globalAlpha = 0.8 * detail;
-      ctx.strokeStyle = 'rgba(168,255,214,0.9)';
+      ctx.strokeStyle = hsl(H, Math.min(S + 0.1, 0.6), lift(0.72));
       ctx.lineWidth = 1.2 * this.px;
       ctx.beginPath();
       const gap = 2.4;                                    // metres between stones
@@ -1040,6 +1136,176 @@ export class Renderer {
     }
   }
 
+  // The top of a gas dwarf's envelope. Soft, layered and moving, because it is
+  // cloud going supercritical rather than ground: nothing here has an edge.
+  drawDeckEdge(pts, H, S, t) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineCap = 'round';
+    const line = this.poly(pts);
+    // Several wide, faint passes at slightly different offsets read as depth
+    // into the cloud rather than as a surface with a boundary.
+    for (let k = 4; k >= 0; k--) {
+      ctx.save();
+      ctx.translate(0, -k * 9 * this.px + Math.sin(t * 0.35 + k) * 2 * this.px);
+      ctx.strokeStyle = hsl(H + k * 3, S, lift(0.16 + k * 0.045));
+      ctx.globalAlpha = 0.30 - k * 0.045;
+      ctx.lineWidth = (26 - k * 3) * this.px;
+      line();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  // Interior texture for the crust, chosen by what the crust is. Each pattern is
+  // one path: the ground is the largest shape on screen and anything per-pixel
+  // here costs more than everything else in the frame put together.
+  //
+  // All of them are drawn in world coordinates so the texture is pinned to the
+  // ground rather than swimming across it as the camera moves — a texture that
+  // slides is worse than no texture at all.
+  crustPattern(mat, terrain, pts, x0, x1, z) {
+    const ctx = this.ctx;
+    // The old diagonal hatch faded out as you came down, because it stood for
+    // depth and depth stops mattering close up. Material texture is the
+    // opposite: it is what you are about to stand on, so it comes in as the
+    // ground gets nearer and is barely there from orbit.
+    const fade = clamp(0.35 + z * 0.30, 0.35, 1.15);
+    const H = mat.hue, S = mat.sat;
+    ctx.lineWidth = this.px;
+    ctx.beginPath();
+
+    switch (mat.pattern) {
+      // Bedded rock: horizontal strata following the topography down.
+      case 'strata': {
+        ctx.globalAlpha = 0.30 * fade;
+        ctx.strokeStyle = hsl(H, S, lift(0.42));
+        // Beds sit at fixed elevations, so they are drawn in world height and
+        // snapped to round numbers: that pins them to the rock instead of
+        // letting them crawl when the scale changes, and it means the bands you
+        // count on the way down are the same bands you land between.
+        const band = niceStep(this.h / z / 12);
+        const yTop = this.cam.y + this.h / 2 / z;
+        for (let e = Math.floor((this.cam.y - this.h / 2 / z) / band) * band; e < yTop; e += band) {
+          const y = this.sy(e);
+          ctx.moveTo(-40, y); ctx.lineTo(this.w + 40, y);
+        }
+        break;
+      }
+      // Sand seas: long, low ripples lying across the ground.
+      case 'dune': {
+        ctx.globalAlpha = 0.26 * fade;
+        ctx.strokeStyle = hsl(H, S * 1.1, lift(0.46));
+        // Ripples are surface texture draped under the crust, not elevations,
+        // so they are spaced in screen terms — scaling them with the world's
+        // relief put them 500 px apart on a mountainous world, which is to say
+        // nowhere at all.
+        const step = Math.max((x1 - x0) / 90, terrain.step);
+        const drop = 26 * this.px;
+        for (let k = 1; k <= 9; k++) {
+          let first = true;
+          for (let x = x0; x <= x1; x += step) {
+            const y = this.sy(terrain.heightAt(x)) + k * drop + Math.sin(x * 0.02 + k) * 2;
+            if (y > this.h + 40) break;
+            first ? (ctx.moveTo(this.sx(x), y), first = false) : ctx.lineTo(this.sx(x), y);
+          }
+        }
+        break;
+      }
+      // Ice: crevasse fields, near-vertical and irregular.
+      case 'ice': {
+        ctx.globalAlpha = 0.34 * fade;
+        ctx.strokeStyle = hsl(H, S, lift(0.60));
+        const gap = Math.max((x1 - x0) / 40, 8);
+        for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
+          const f = hash01(Math.round(x / gap));
+          if (f > 0.72) continue;
+          const top = terrain.heightAt(x);
+          const px = this.sx(x), py = this.sy(top);
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + (f - 0.5) * 26 * this.px, py + (24 + f * 90) * this.px);
+        }
+        break;
+      }
+      // Basalt: columnar jointing, short vertical ticks in tiers.
+      case 'basalt': {
+        ctx.globalAlpha = 0.30 * fade;
+        ctx.strokeStyle = hsl(H, S, lift(0.44));
+        const gap = Math.max((x1 - x0) / 55, 6);
+        for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
+          const f = hash01(Math.round(x / gap) ^ 0x5f);
+          const px = this.sx(x), py = this.sy(terrain.heightAt(x));
+          for (let k = 0; k < 3; k++) {
+            const y = py + (10 + k * 34 + f * 12) * this.px;
+            ctx.moveTo(px, y); ctx.lineTo(px, y + 22 * this.px);
+          }
+        }
+        break;
+      }
+      // Molten: cracks that glow, laid over the dark chilled crust between.
+      case 'lava': {
+        ctx.globalAlpha = 0.60 * fade;
+        ctx.strokeStyle = `hsla(24,88%,58%,1)`;
+        ctx.lineWidth = 1.4 * this.px;
+        const gap = Math.max((x1 - x0) / 30, 10);
+        for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
+          const f = hash01(Math.round(x / gap) ^ 0xa3);
+          if (f > 0.6) continue;
+          const px = this.sx(x), py = this.sy(terrain.heightAt(x));
+          ctx.moveTo(px, py + 6 * this.px);
+          ctx.lineTo(px + (f - 0.5) * 40 * this.px, py + (40 + f * 60) * this.px);
+        }
+        break;
+      }
+      // Evaporite pans: polygonal cracking, drawn as a coarse lattice.
+      case 'salt': {
+        ctx.globalAlpha = 0.28 * fade;
+        ctx.strokeStyle = hsl(H, S, lift(0.58));
+        const gap = Math.max((x1 - x0) / 26, 14);
+        for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
+          const px = this.sx(x), py = this.sy(terrain.heightAt(x));
+          const w = gap * z * 0.5;
+          for (let k = 0; k < 3; k++) {
+            const y = py + (18 + k * 30) * this.px;
+            ctx.moveTo(px - w, y); ctx.lineTo(px, y + 9 * this.px); ctx.lineTo(px + w, y);
+          }
+        }
+        break;
+      }
+      // Carbon and tar: a fine stipple, dark and matte.
+      case 'stipple': {
+        ctx.globalAlpha = 0.34 * fade;
+        ctx.strokeStyle = hsl(H, S, lift(0.34));
+        const gap = Math.max((x1 - x0) / 70, 5);
+        for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
+          const i = Math.round(x / gap);
+          const px = this.sx(x), py = this.sy(terrain.heightAt(x));
+          for (let k = 0; k < 4; k++) {
+            const f = hash01(i * 7 + k);
+            const y = py + (12 + k * 26 + f * 18) * this.px;
+            const dx = (f - 0.5) * gap * z * 0.8;
+            ctx.moveTo(px + dx, y); ctx.lineTo(px + dx + 1.6 * this.px, y);
+          }
+        }
+        break;
+      }
+      // Plain regolith keeps the original diagonal hatch, which reads as depth
+      // rather than as any particular material.
+      default: {
+        ctx.globalAlpha = 0.22 * fade;
+        ctx.strokeStyle = hsl(H, S * 0.8, lift(0.40));
+        const spacing = 30 * this.px;
+        const off = wrap(-this.cam.x * z, spacing);
+        for (let px = off - this.h; px < this.w + this.h; px += spacing) {
+          ctx.moveTo(px, this.h + 40);
+          ctx.lineTo(px + this.h + 40, -40);
+        }
+      }
+    }
+    ctx.stroke();
+  }
+
   // The footprint the lander is standing on. Marked because it is the one piece
   // of ground on this world the survey has actually secured.
   drawLandingSite(site, terrain, t) {
@@ -1123,7 +1389,9 @@ export class Renderer {
 
   // Highlight ground the legs will actually accept, within the visible span.
   drawLandingZones(terrain, l) {
-    if (l.landed || l.dead || this.cam.z < 0.7) return;
+    // Nowhere to land is not the same as nowhere flat: a deck must not be
+    // marked up as if some of it would take the legs.
+    if (terrain.deck || l.landed || l.dead || this.cam.z < 0.7) return;
     const ctx = this.ctx;
     const half = this.w / 2 / this.cam.z;
     const stepW = Math.max(terrain.step, 4);

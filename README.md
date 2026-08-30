@@ -142,6 +142,17 @@ the record.
    ground that terraces into benches and risers instead of rolling. On the ones
    with air, water and life there are forests to walk through, which are also
    the last places you want to put an exhaust plume.
+   The ground is coloured and textured by what it is made of, read off the same
+   mineralogy the field catalogue reports: iron and hematite worlds are rust,
+   basalt plains are dark green-grey with columnar jointing, ice is blue and
+   crevassed, evaporite pans crack into polygons, carbon worlds are a dark matte
+   stipple, sand seas ripple, and bedded rock shows its strata at round
+   elevations. Only hue and saturation move — the brightness ramp is fixed, so
+   no composition can make a world hard to read.
+   A **gas dwarf has no surface**, and does not pretend otherwise: there is no
+   crust, no craters and nowhere to set down, only the level where the envelope
+   goes opaque. What you get from one is the column — a pressure and temperature
+   profile flown as deep as the hull will take, and then out again.
 5. **Watch your margin.** Life support drains faster the more hostile the world,
    and the panel quotes the seconds of slack you have left once the walk home is
    paid for. It starts asking you to turn back with enough margin that noticing,

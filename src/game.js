@@ -74,6 +74,10 @@ export class Game {
     this.ascending = false;
     this.formIndex = new Map(planet.bio.forms.map((f, i) => [f, i]));
     this.r.cam.x = this.lander.x;
+    if (terrain.deck) {
+      setTimeout(() => this.state === 'flight' &&
+        this.hud.say('NO SURFACE ON THIS WORLD — SKY DATA ONLY, AND DO NOT GO DEEP', 5.5), 1400);
+    }
     this.r.cam.y = this.lander.y;
     this.r.cam.z = 0.2;
     this.setState('flight');
@@ -163,13 +167,16 @@ export class Game {
     this.r.follow(l, this.terrain, dt, 'flight');
     if (l.throttle > 0.5) this.r.shake = Math.max(this.r.shake, 0.08 * l.throttle);
 
-    this.hud.header(p, this.survey, l.landed ? 'LANDED' : 'DESCENT');
+    this.hud.header(p, this.survey,
+      l.landed ? 'LANDED' : this.terrain.deck ? 'ENVELOPE' : 'DESCENT');
     this.hud.flight(l, this.flight, this.ship);
     this.hud.environment(p, this.flight, l.altitude);
     this.hud.science(this.survey, this.ship);
     this.hud.impact(this.impact);
     this.hud.warnings(l.warnings);
-    this.hud.hints(l.landed
+    this.hud.hints(this.terrain.deck
+      ? 'NO SURFACE — READ THE COLUMN AND CLIMB OUT · <kbd>W</kbd> THRUST · <kbd>ESC</kbd> MENU'
+      : l.landed
       ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> MENU · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS'
       : `<kbd>W</kbd> THRUST · <kbd>SHIFT</kbd>+<kbd>W</kbd> VERNIER · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>SHIFT</kbd>+<kbd>A</kbd><kbd>D</kbd> SLIDE · <kbd>Q</kbd> LEVEL${
           l.retroMax ? ' · <kbd>S</kbd> RETRO' : ''} · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS`);

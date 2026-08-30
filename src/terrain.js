@@ -62,7 +62,12 @@ export function generateTerrain(planet) {
   const rng = new RNG(hashSeed(planet.seed + ':terrain'));
   const geo = planet.geo, hydro = planet.hydro;
 
-  const relief = planet.body.hasSurface ? geo.relief : 0;
+  // A world with no surface has no landscape to build. What it has is a level
+  // in the envelope where the gas goes opaque and supercritical — a deck of
+  // cloud, not a crust — and the readouts have always said so. Drawing rolling
+  // hills with volcanoes on them under the words NO SURFACE was simply wrong.
+  const deck = !planet.body.hasSurface;
+  const relief = deck ? 0 : geo.relief;
   // World width: big enough to feel open, scaled a little by relief so
   // mountainous worlds are not a wall-to-wall sawtooth.
   const width = clamp(7000 + relief * 0.55, 6500, 16000);
@@ -75,7 +80,7 @@ export function generateTerrain(planet) {
 
   // Volcanic construction: broad shields with summit craters.
   const volcanoes = [];
-  const nVolc = Math.round(planet.interior.volcanism * rng.range(0, 7));
+  const nVolc = deck ? 0 : Math.round(planet.interior.volcanism * rng.range(0, 7));
   for (let v = 0; v < nVolc; v++) {
     const c = rng.int(0, N - 1);
     const rad = rng.range(0.02, 0.08) * N;
@@ -91,7 +96,7 @@ export function generateTerrain(planet) {
   }
 
   // Impact craters, count set by the crater retention age.
-  const nCraters = Math.round(geo.craterDensity * rng.range(4, 16));
+  const nCraters = deck ? 0 : Math.round(geo.craterDensity * rng.range(4, 16));
   const craters = [];
   for (let cIdx = 0; cIdx < nCraters; cIdx++) {
     const c = rng.int(0, N - 1);
@@ -123,7 +128,7 @@ export function generateTerrain(planet) {
   const wear = clamp(passes / 8, 0, 1);
   // The training world is deliberately kind ground: a first descent should not
   // be spent hunting for somewhere the legs will sit flat.
-  const rugged = planet.synthetic ? 0 : clamp(
+  const rugged = (planet.synthetic || deck) ? 0 : clamp(
     (1 - wear) * 0.6 +
     (planet.interior.tectonics === 'MOBILE LID' ? 0.30 : 0) +
     (geo.surfaceAge < 1.5 ? 0.20 : 0) +
@@ -141,7 +146,7 @@ export function generateTerrain(planet) {
   }
 
   // Dune ripples ride on top of the eroded surface in low, flat ground.
-  if (geo.dunes) {
+  if (geo.dunes && !deck) {
     const dn = ridgeNoise(rng, N, 0.55, 90);
     const amp = clamp(planet.weather.wind * 0.09, 3, 90);
     for (let i = 0; i < N; i++) h[i] += (dn[i] - 0.5) * amp;
@@ -354,6 +359,7 @@ export function generateTerrain(planet) {
   const ceiling = maxH + skyDepth;
 
   return {
+    deck,
     n: N, width, step, h, slope, seaLevel, maxH, ceiling, sites, creatures,
     volcanoes, craters, props, propBuckets, bucketSize: BUCKET, flora, floraBuckets, rugged,
     regionName: coinName(rng) + ' ' + rng.pick(['PLANITIA', 'TERRA', 'CHASMA', 'REGIO',

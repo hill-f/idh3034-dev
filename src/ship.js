@@ -6,7 +6,7 @@
 // density, wind, how far you can descend before the hull complains) comes from
 // the planet, not from changing how the ship responds to input.
 
-import { clamp, approach, wrap, TAU } from './util.js';
+import { clamp, approach, wrap, sig, TAU } from './util.js';
 import { stat } from './upgrades.js';
 
 const R_GAS = 8.314462;
@@ -85,6 +85,9 @@ export class Lander {
   }
 
   get altitude() { return this.y - this.f.t.heightAt(this.x); }
+  // On a world with no surface, "altitude" is depth into the envelope and the
+  // number that matters is the pressure you are flying into.
+  get overDeck() { return !!this.f.t.deck; }
   get speed() { return Math.hypot(this.vx, this.vy); }
   get twr() { return stat(this.f.ship, 'thrust') / Math.max(this.f.g, 0.01); }
   get gearLimit() { return stat(this.f.ship, 'gear'); }
@@ -280,11 +283,24 @@ export class Lander {
     }
 
     // How the arrival is shaping up, rather than only how fast you are going.
-    const pred = this.landed || this.dead ? null : this.predictTouchdown();
+    // Over a deck there is no arrival to shape: the readout tells you how far
+    // you can still descend before the envelope takes the ship, which is the
+    // only number down there worth having.
+    const pred = this.landed || this.dead || f.t.deck ? null : this.predictTouchdown();
     this.prediction = pred;
     const gear = stat(sh, 'gear');
     const brakeAlt = this.brakeAltitude();
     this.brakeAlt = brakeAlt;
+    // Over a deck the limit is not the ground, it is the column: pressure and
+    // heat climb past what the hull will take long before there is anything to
+    // hit, so the warning is about the descent itself rather than the distance.
+    if (f.t.deck) {
+      const squeeze = this.localP / hullRating;
+      w.push({ t: 'NO SURFACE — NOWHERE TO SET DOWN', s: squeeze > 0.6 ? 2 : 1 });
+      if (this.vy < -6 && squeeze > 0.35) {
+        w.push({ t: `CLIMB — PRESSURE ${sig(this.localP, 2)} bar AND RISING`, s: 2 });
+      }
+    }
     if (pred && pred.vDown > gear) {
       const room = alt - brakeAlt;
       if (room < brakeAlt * 0.35 || pred.t < 2.5) w.push({ t: `TOO FAST — ${pred.vDown.toFixed(0)} m/s AT TOUCHDOWN`, s: 2 });
@@ -316,6 +332,13 @@ export class Lander {
 
     this.touchdownSpeed = vDown;
 
+    // There is no floor on a gas dwarf, only the level at which the envelope
+    // goes opaque and supercritical. Nothing sets down on it; the ship is
+    // crushed and cooked long before anything touches anything.
+    if (f.t.deck) {
+      this.destroy(game, `CRUSHED IN THE ENVELOPE AT ${sig(this.localP, 3)} bar`);
+      return;
+    }
     if (submerged) {
       // No flotation in this design: the surface of an ocean is not a landing site.
       this.destroy(game, 'SET DOWN ON LIQUID SURFACE');

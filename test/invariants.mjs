@@ -6,7 +6,7 @@
 import { generatePlanet, boilingPoint } from '../src/planet.js';
 import { generateTerrain } from '../src/terrain.js';
 import { buildCatalogue } from '../src/dataset.js';
-import { makeShip, canRead, UPGRADES } from '../src/upgrades.js';
+import { makeShip, migrateShip, stat, canRead, UPGRADES } from '../src/upgrades.js';
 
 const N = Number(process.argv[2]) || 3000;
 const failures = new Map();
@@ -100,6 +100,64 @@ for (let i = 0; i < N; i++) {
   if (p.landable) landable++;
   if (bio.present) withLife++;
   if (h.present && h.solvent === 'WATER' && !h.subsurface) withOcean++;
+}
+
+/* --- a world with no surface must not be given a landscape -------------- */
+// Saying NO SURFACE and then drawing hills with volcanoes on them is the exact
+// kind of contradiction the rest of this file exists to prevent.
+{
+  let checked = 0;
+  for (let i = 0; i < 4000 && checked < 20; i++) {
+    const p = generatePlanet(`deck-${i}`);
+    if (p.body.hasSurface) continue;
+    checked++;
+    const t = generateTerrain(p);
+    if (!t.deck) fail('a surfaceless world was built as ground');
+    if (t.sites.length || t.props.length) fail('surface features on a world with no surface');
+    if (t.craters.length || t.volcanoes.length) fail('craters or volcanoes with no crust to put them in');
+    if (t.flora.length || t.creatures.length) fail('life standing on a world with nothing to stand on');
+    if (p.landable) fail('a surfaceless world reported as landable');
+  }
+  if (!checked) fail('no surfaceless worlds generated to check');
+  // and the converse: a world with a surface is never a deck
+  for (let i = 0; i < 200; i++) {
+    const p = generatePlanet(`nodeck-${i}`);
+    if (!p.body.hasSurface) continue;
+    if (generateTerrain(p).deck) fail('a world with a surface built as a deck');
+  }
+}
+
+/* --- refits must survive a save written before they existed -------------- */
+// A missing level used to read as undefined, which became NaN in the physics
+// and took the whole frame loop down with it.
+{
+  const keys = Object.keys(UPGRADES);
+  // a save from before the last three refits were added
+  const old = { level: Object.fromEntries(keys.slice(0, -3).map((k) => [k, 1])), credits: 500 };
+  old.level.somethingRemoved = 2;
+  const s = migrateShip(old);
+  for (const k of keys) {
+    if (!Number.isFinite(s.level[k])) fail('migration left a refit level unset');
+    if (!Number.isFinite(stat(s, k))) fail('a refit stat is not a number after migration');
+  }
+  if ('somethingRemoved' in s.level) fail('migration kept a refit that no longer exists');
+  // and stat must hold up even against a ship that was never migrated at all
+  for (const k of keys) {
+    if (!Number.isFinite(stat({ level: {} }, k))) fail('stat returns a non-number for a missing level');
+    if (!Number.isFinite(stat({ level: { [k]: 99 } }, k))) fail('stat does not clamp an out-of-range level');
+    if (!Number.isFinite(stat({ level: { [k]: -3 } }, k))) fail('stat does not clamp a negative level');
+  }
+}
+
+/* --- terrain lookups must never throw or hang on a bad coordinate ------- */
+{
+  const t = generateTerrain(generatePlanet('bad-coord'));
+  for (const bad of [NaN, Infinity, -Infinity, undefined, null]) {
+    for (const fn of ['heightAt', 'surfaceAt', 'propAt', 'flatnessAt', 'isSubmerged',
+                      'terrainClassAt', 'floraNear']) {
+      try { t[fn](bad); } catch { fail(`terrain.${fn} throws on a non-finite coordinate`); }
+    }
+  }
 }
 
 /* --- the generator must be a pure function of its seed ------------------ */
