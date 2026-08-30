@@ -8,10 +8,13 @@ const MAP = {
   ArrowDown: 'brake', KeyS: 'brake',
   KeyE: 'act', Enter: 'act',
   KeyQ: 'level',
+  ShiftLeft: 'strafe', ShiftRight: 'strafe',
   KeyF: 'eva',
   KeyM: 'map',
   KeyU: 'refit',
   KeyC: 'catalog',
+  BracketRight: 'brighter',
+  BracketLeft: 'dimmer',
   Escape: 'back',
   Tab: 'next',
 };

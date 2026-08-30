@@ -94,8 +94,14 @@ export class Lander {
     // it quickly. This is what makes the lander feel precise rather than floaty.
     // `auto` is the departure autopilot; it drives the same channels the player
     // does rather than writing throttle behind the flight model's back.
-    let want = input.axis() * rcs;
-    if (input.held('level') || this.auto) want = clamp(-this.angle * 4.5, -rcs, rcs);
+    // Holding strafe swaps the stick from rotation to translation and the ship
+    // holds itself upright, which is how you correct drift on final approach
+    // without having to tip the whole vehicle over and back.
+    this.strafing = input.held('strafe') && !this.auto;
+    let want = this.strafing ? 0 : input.axis() * rcs;
+    if (input.held('level') || this.auto || this.strafing) {
+      want = clamp(-this.angle * 4.5, -rcs, rcs);
+    }
     this.angVel = approach(this.angVel, this.landed ? 0 : want, 14, dt);
     this.angle = wrap(this.angle + this.angVel * dt + Math.PI, TAU) - Math.PI;
 
@@ -113,6 +119,20 @@ export class Lander {
     const a = thrustMax * this.throttle;
     let ax = -Math.sin(this.angle) * a;
     let ay = Math.cos(this.angle) * a;
+
+    // Lateral thrusters. Weaker than the main engine and thirstier per unit of
+    // delta-v, so they are for trimming, not for flying sideways across a world.
+    this.lateral = 0;
+    if (this.strafing && this.fuel > 0 && !this.landed) {
+      const side = input.axis();
+      if (side) {
+        const rcsAccel = thrustMax * 0.22 * (rcs / 2.4);
+        this.lateral = side;
+        ax += Math.cos(this.angle) * side * rcsAccel;
+        ay += Math.sin(this.angle) * side * rcsAccel;
+        this.fuel = Math.max(0, this.fuel - Math.abs(side) * (thrustMax / 26) * 0.8 * dt);
+      }
+    }
 
     /* ------------------------------------------------ environment ------ */
     const alt = this.altitude;
@@ -395,8 +415,18 @@ export class Explorer {
       this.y = ground; this.vy = 0; this.onGround = true;
     } else if (this.y > ground + 0.4) this.onGround = false;
 
-    // Life support drains faster the harsher the world.
-    this.oxygen -= dt * (1 + this.strain() * 2.6);
+    // Standing at the lander is an umbilical: the suit recharges from the ship,
+    // so a survey is a series of trips out rather than one timed run.
+    if ((this.homeDist ?? 1e9) < 11) {
+      const was = this.oxygen;
+      this.oxygen = Math.min(this.oxygenMax, this.oxygen + dt * 34);
+      this.jetFuel = Math.min(1, this.jetFuel + dt * 1.2);
+      this.recharging = this.oxygen > was + 1e-6;
+    } else {
+      this.recharging = false;
+      // Life support drains faster the harsher the world.
+      this.oxygen -= dt * (1 + this.strain() * 2.6);
+    }
     if (this.oxygen <= 0) { this.oxygen = 0; this.dead = true; game?.onEvaLost?.(); }
 
     this.updateScan(dt, input, game);

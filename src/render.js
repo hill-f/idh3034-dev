@@ -7,6 +7,7 @@
 
 import { clamp, lerp, wrap, wrapDelta, TAU } from './util.js';
 import { LANDER, LANDER_HEIGHT } from './ship.js';
+import { display, lift } from './display.js';
 
 // The atmosphere layer is soft enough to composite at a third of screen
 // resolution, which is where most of its cost goes.
@@ -51,7 +52,7 @@ export class Renderer {
     this.dpr = dpr;
     // Every stroke and label is expressed in these units. A fixed 1px line is a
     // hairline on a large display; this keeps weights constant in apparent size.
-    this.px = clamp(Math.min(this.w, this.h) / 720, 1, 2.6);
+    this.px = clamp(Math.min(this.w, this.h) / 720, 1, 2.6) * display.weight;
   }
 
   /* ------------------------------------------------------- primitives --- */
@@ -156,7 +157,7 @@ export class Renderer {
     const zFloor = Math.max(0.02, this.w / (terrain.width * 0.98));
     const zTarget = mode === 'eva'
       ? clamp(24 - alt * 0.5, 15, 26)
-      : clamp(this.h * 0.42 / (alt + 90), zFloor, 3.1);
+      : clamp(this.h * 0.42 / (alt + 55), zFloor, 9);
     const lead = mode === 'eva' ? 0.5 : 0.8;
     this.cam.tx = target.x + (target.vx || 0) * lead;
 
@@ -193,10 +194,10 @@ export class Renderer {
     const groundY = clamp(this.sy(terrain.maxH * 0.4), this.h * 0.35, this.h * 1.35);
     const topY = Math.min(this.sy(terrain.ceiling * 1.25), 0);
     const grad = ctx.createLinearGradient(0, topY, 0, groundY);
-    grad.addColorStop(0, '#02060a');
-    grad.addColorStop(0.45, hsl(hue, sat * 0.7, light * 0.34));
-    grad.addColorStop(0.85, hsl(hue, sat, light * 0.8));
-    grad.addColorStop(1, hsl(hue, sat, light));
+    grad.addColorStop(0, hsl(hue, sat * 0.5, lift(0.02)));
+    grad.addColorStop(0.45, hsl(hue, sat * 0.7, lift(light * 0.34)));
+    grad.addColorStop(0.85, hsl(hue, sat, lift(light * 0.8)));
+    grad.addColorStop(1, hsl(hue, sat, lift(light)));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.w, this.h);
   }
@@ -505,9 +506,9 @@ export class Renderer {
     let topPix = this.h;
     for (let i = 1; i < pts.length; i += 2) if (pts[i] < topPix) topPix = pts[i];
     const gg = ctx.createLinearGradient(0, topPix, 0, Math.min(topPix + this.h * 0.75, this.h + 40));
-    gg.addColorStop(0, '#1a4038');
-    gg.addColorStop(0.30, '#0f2a25');
-    gg.addColorStop(1, '#061412');
+    gg.addColorStop(0, hsl(166, 0.42, lift(0.185)));
+    gg.addColorStop(0.30, hsl(168, 0.45, lift(0.115)));
+    gg.addColorStop(1, hsl(172, 0.48, lift(0.048)));
     ctx.fillStyle = gg;
     ctx.fill();
 
@@ -1181,6 +1182,19 @@ export class Renderer {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
+  }
+
+  // Applied last, over everything: a flat additive lift is what actually rescues
+  // a dark scene on a bright panel, and one full-screen rect is cheap.
+  applyExposure() {
+    const e = display.exposure;
+    if (e <= 0.01) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgb(${Math.round(e * 20)},${Math.round(e * 29)},${Math.round(e * 26)})`;
+    ctx.fillRect(0, 0, this.w, this.h);
+    ctx.restore();
   }
 
   // On foot the useful things are usually off-screen, so the edges of the frame

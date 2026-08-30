@@ -133,8 +133,10 @@ export const STEPS = [
   },
   {
     id: 'attitude',
-    title: 'ATTITUDE',
-    body: 'A and D rotate the lander. Q snaps you upright. Roll one way, then level out.',
+    title: 'ATTITUDE AND TRIM',
+    body: 'A and D rotate the lander and Q snaps you upright. Holding Shift with A or D fires the ' +
+          'lateral thrusters instead: the ship stays level and slides sideways, which is how you ' +
+          'kill drift on final approach. Roll one way, then level out.',
     enter: (tu) => { tu.tilted = false; },
     tick: (tu, g) => {
       const a = Math.abs(g.lander.angle);
@@ -185,7 +187,8 @@ export const STEPS = [
     id: 'site',
     title: 'FIELD WORK',
     body: 'Amber markers are worth surveying. Chevrons at the screen edge point to the nearest one ' +
-          'and back to the lander. Stand at a marker and hold E.',
+          'and back to the lander. Stand at a marker and hold E. Standing beside the lander ' +
+          'recharges the suit, so work outward in trips rather than one long walk.',
     done: (tu, g) => g.terrain.sites.some((s) => s.scanned),
   },
   {

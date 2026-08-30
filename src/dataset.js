@@ -333,6 +333,65 @@ export function buildCatalogue(p) {
            note: 'These gases have no abiotic source. Log it, do not approach.' });
   }
 
+  /* ---------------------------------------------- where you set down --- */
+  // Instruments that only reach what is under a particular kind of ground.
+  // These are listed whether or not you have been there, so the outstanding
+  // panel shows what a second landing somewhere else would be worth.
+  const CLASS_LABEL = { summit: 'SUMMIT', crater: 'CRATER FLOOR', basin: 'BASIN',
+                        shore: 'SHORELINE', slope: 'MID-SLOPE' };
+  const BY_CLASS = {
+    summit: [
+      { id: 'summitPressure', label: 'PRESSURE AT ELEVATION', instrument: 'profiler', worth: 34,
+        value: () => `${sig(atm.pressure * Math.exp(-(p._terrain?.maxH || 0) * 0.9 / ((atm.scaleHeight || 8) * 1000)), 3)} bar`,
+        note: 'A second point on the barometric curve fixes the scale height directly.' },
+      { id: 'summitExposure', label: 'SUMMIT EXPOSURE AGE', instrument: 'xrf', worth: 42, tier: 2,
+        value: () => `${(geo.surfaceAge * 1.35).toFixed(2)} Gyr`,
+        note: 'High ground sheds its cover; what is left has faced space the longest.' },
+      { id: 'summitWind', label: 'RIDGE-TOP WIND', instrument: 'profiler', worth: 26,
+        value: () => `${sig(we.wind * 1.7, 3)} m/s`, avail: () => !we.thin },
+    ],
+    crater: [
+      { id: 'craterMelt', label: 'IMPACT MELT SHEET', instrument: 'xrf', worth: 44,
+        value: () => 'GLASS-BEARING, SHOCK-LAMELLAE PRESENT',
+        note: 'Rock that was liquid for a few minutes, a long time ago.' },
+      { id: 'craterFloor', label: 'CRATER FLOOR SECTION', instrument: 'sonar', worth: 40, tier: 2,
+        value: () => `${commas(60 + geo.craterDensity * 240)} m OF FILL OVER FRACTURED BASEMENT` },
+      { id: 'craterVolatile', label: 'FLOOR VOLATILES', instrument: 'drill', worth: 46,
+        value: () => (geo.permafrost ? 'GROUND ICE, SHADOWED AND STABLE' : 'DRY TO DRILL DEPTH'),
+        note: 'A crater floor is a cold trap; if this world has kept anything, it is here.' },
+    ],
+    basin: [
+      { id: 'basinFill', label: 'BASIN FILL DEPTH', instrument: 'sonar', worth: 38, tier: 2,
+        value: () => `${commas(200 + geo.relief * 0.08)} m` },
+      { id: 'basinSediment', label: 'LOW-GROUND DEPOSITS', instrument: 'drill', worth: 36,
+        value: () => (hy.present || cl.waterInventory > 0.4
+          ? 'GRADED BEDS — TRANSPORTED AND SORTED'
+          : 'MASS-WASTED RUBBLE, UNSORTED') },
+    ],
+    shore: [
+      { id: 'shoreSediment', label: 'SHORELINE SEDIMENT', instrument: 'xrf', worth: 44,
+        value: () => 'ROUNDED CLASTS, SIZE-SORTED UP THE BEACH',
+        note: 'Something moves this material back and forth, and has for a while.' },
+      { id: 'shoreTide', label: 'TIDAL RANGE', instrument: 'sonar', worth: 40,
+        value: () => `${sig(0.3 + p.moons.reduce((a, m) => a + m.tide, 0) * 2.2, 2)} m` },
+    ],
+    slope: [
+      { id: 'slopeSection', label: 'SLOPE CROSS-SECTION', instrument: 'imager', worth: 30,
+        value: () => geo.layering },
+    ],
+  };
+  const classes = p._terrain ? p._terrain.availableClasses() : new Set(['slope']);
+  for (const cls of classes) {
+    for (const def of (BY_CLASS[cls] || [])) {
+      if (def.avail && !def.avail()) continue;
+      const v = def.value();
+      if (!v) continue;
+      push({ group: 'SITE GEOLOGY', mode: 'LANDED', id: def.id, label: def.label, value: v,
+             note: def.note, worth: def.worth, instrument: def.instrument, tier: def.tier || 1,
+             terrainClass: cls, requires: `LAND ON ${CLASS_LABEL[cls]}` });
+    }
+  }
+
   /* ------------------------------------------------- on-foot site work --- */
   const SITE_ENTRIES = {
     strat:      { label: 'STRATIGRAPHY', value: () => geo.layering, worth: 40, instrument: 'imager' },

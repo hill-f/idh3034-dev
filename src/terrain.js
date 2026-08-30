@@ -320,6 +320,34 @@ export function generateTerrain(planet) {
     // What a person on foot actually stands on.
     surfaceAt(x) { return this.heightAt(x) + this.propAt(x); },
 
+    // Which kind of place on this world you have set down in. Landing high, low
+    // or inside a crater puts different instruments within reach.
+    terrainClassAt(x) {
+      const y = this.heightAt(x);
+      const rel = this.maxH > 1 ? y / this.maxH : 0;
+      if (this.seaLevel > 0 && Math.abs(y - this.seaLevel) < Math.max(this.maxH * 0.02, 6)) {
+        return 'shore';
+      }
+      for (const c of this.craters) {
+        const d = Math.abs(wrapDelta(c.x, x, this.width));
+        // Inside the bowl, not up on the rim.
+        if (d < c.r * 0.72) return 'crater';
+      }
+      if (rel > 0.72) return 'summit';
+      if (rel < 0.22) return 'basin';
+      return 'slope';
+    },
+    // The classes this world actually has somewhere on it.
+    availableClasses() {
+      const found = new Set();
+      for (let x = 0; x < this.width; x += Math.max(this.step, 12)) {
+        if (this.isSubmerged(x)) continue;
+        if (this.flatnessAt(x, 12) > 7) continue;
+        found.add(this.terrainClassAt(x));
+      }
+      return found;
+    },
+
     slopeAt(x) {
       const d = this.step * 2;
       return (this.heightAt(x + d) - this.heightAt(x - d)) / (2 * d);

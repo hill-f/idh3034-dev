@@ -46,16 +46,31 @@ know how to fly a lander, fly it and the prompts retire themselves.
 It pays a flat stipend and never enters the field catalogue. You can re-run it
 from the title screen at any time.
 
+## If you cannot see it
+
+The scene is a dark instrument display, and that is exactly the kind of image
+that disappears on a bright panel in a lit room. **Brightness is on `[` and `]`
+while you fly**, and there is a full display panel on the title screen with four
+sliders — brightness, how light the planet's own surfaces are drawn, stroke
+weight (raise it on a large or high-density screen), and the strength of the CRT
+scanlines and vignette, which can be turned off entirely. The settings persist.
+
+The defaults are set well above where the aesthetic would put them, on the view
+that a game you cannot read is not a game. Turn them down if you want the moodier
+picture back.
+
 ## Controls
 
 | | |
 |---|---|
 | `W` / `↑` / `Space` | main engine |
 | `A` `D` / `←` `→` | rotate |
+| `Shift` + `A` `D` | lateral thrusters — slide sideways, staying upright |
 | `Q` | auto-level |
 | `F` | disembark / board the lander |
 | `E` | survey the site you are standing at (hold) |
-| `Esc` | close the survey and leave orbit |
+| `Esc` | close the survey — the ship flies itself out |
+| `[` `]` | screen brightness |
 | `U` / `C` | refit / field catalogue |
 | `M` | mute |
 
@@ -76,7 +91,13 @@ the record.
    are reading individual stones.
 3. **Land.** The legs have a touchdown speed, a lateral limit, an attitude limit
    and a roughness limit. Flat ground the legs will accept is marked as you get
-   close, and the dashed arc shows where the current trajectory ends up.
+   close, and the dashed arc shows where the current trajectory ends up. Hold
+   `Shift` to translate on the lateral thrusters instead of rotating — the ship
+   holds itself level while it slides, which is how you kill drift without
+   tipping the whole vehicle over and back.
+   **Where** you set down matters: a summit, a crater floor, a basin and a
+   shoreline each put different instruments within reach, and the outstanding
+   panel lists what a second landing somewhere else would be worth.
 4. **Walk.** Instruments that need ground contact deploy on the pad. Everything
    else — stratigraphy, hand-specimen mineralogy, pigments, organisms — is on
    foot, at surveyed sites and by watching things move. On foot the world is
@@ -87,8 +108,10 @@ the record.
 5. **Watch your margin.** Life support drains faster the more hostile the world,
    and the panel quotes the seconds of slack you have left once the walk home is
    paid for. It starts asking you to turn back with enough margin that noticing,
-   thinking about it and then walking straight back still works. Run it to zero
-   and the suit reserve gets you home, but you are finished on that world.
+   thinking about it and then walking straight back still works. Standing beside
+   the lander recharges the suit from the ship, so a survey is a series of trips
+   outward rather than one timed run. Run the margin to zero and the reserve gets
+   you home, but you are finished on that world.
 6. **Leave.** Climb back to the top of the atmosphere, or press `Esc` and the
    ship flies itself out — closing a survey from a menu should still be a blast
    off. It uses real propellant: with an empty tank the lander is abandoned and

@@ -10,6 +10,7 @@ import { Renderer, INK, WARN } from './render.js';
 import { Hud } from './hud.js';
 import { Audio } from './audio.js';
 import { load, save, wipe } from './save.js';
+import { display, setDisplay, resetDisplay, DEFAULTS } from './display.js';
 import { clamp, lerp, wrap, wrapDelta, commas, sig, smoothstep, approach } from './util.js';
 
 const OVERLAY = document.getElementById('overlay');
@@ -47,6 +48,7 @@ export class Game {
       ? generatePlanet(seedOrPlanet) : seedOrPlanet;
     const terrain = generateTerrain(planet);
     planet._terrainSites = terrain.sites;
+    planet._terrain = terrain;
     const catalogue = buildCatalogue(planet);
 
     this.planet = planet;
@@ -62,6 +64,7 @@ export class Game {
     this.observe = new Map();
     this._toldAbout = new Set();
     this.landingSite = null;
+    this.landingClass = null;
     this.evaLocked = false;
     this.ascending = false;
     this.formIndex = new Map(planet.bio.forms.map((f, i) => [f, i]));
@@ -137,7 +140,9 @@ export class Game {
     // Covers a lander that is already down when control is handed over.
     if (l.landed && !this.landingSite) {
       this.landingSite = { x: l.x, y: this.terrain.heightAt(l.x) };
+      this.landingClass = this.terrain.terrainClassAt(l.x);
     }
+    this.brightnessKeys();
     if (l.landed && inp.hit('eva') && !this.ascending) this.startEva();
     if (inp.hit('back') && !this.ascending) this.beginAscent();
     if (this.ascending) this.flyAscent(dt);
@@ -159,8 +164,8 @@ export class Game {
     this.hud.impact(this.impact);
     this.hud.warnings(l.warnings);
     this.hud.hints(l.landed
-      ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> LEAVE ORBIT'
-      : '<kbd>W</kbd> THRUST · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>Q</kbd> LEVEL');
+      ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> DEPART · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS'
+      : '<kbd>W</kbd> THRUST · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>SHIFT</kbd>+<kbd>A</kbd><kbd>D</kbd> SLIDE · <kbd>Q</kbd> LEVEL · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS');
   }
 
   updateEva(dt) {
@@ -172,6 +177,7 @@ export class Game {
     this.updateCreatures(dt);
     this.observeCreatures(dt);
 
+    this.brightnessKeys();
     const d = ex.homeDist;
     if (d < 9 && inp.hit('eva')) this.endEva();
 
@@ -184,8 +190,8 @@ export class Game {
     this.hud.science(this.survey, this.ship);
     this.hud.impact(this.impact);
     this.hud.warnings(ex.warnings);
-    this.hud.hints(d < 9
-      ? '<kbd>F</kbd> BOARD LANDER · <kbd>E</kbd> SURVEY SITE'
+    this.hud.hints(d < 11
+      ? '<kbd>F</kbd> BOARD LANDER · SUIT RECHARGING FROM SHIP'
       : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP · <kbd>E</kbd> SURVEY · APPROACH LIFE SLOWLY');
   }
 
@@ -329,7 +335,9 @@ export class Game {
   collectLanded(dt) {
     this.deployClock -= dt;
     if (this.deployClock > 0) return;
-    const next = this.survey.pending('LANDED').find((e) => canRead(this.ship, e));
+    const here = this.landingClass;
+    const next = this.survey.pending('LANDED')
+      .find((e) => canRead(this.ship, e) && (!e.terrainClass || e.terrainClass === here));
     if (next) {
       this.gain(next.id);
       if (next.instrument === 'drill') this.impact += 0.6; // a core is a small wound
@@ -350,6 +358,17 @@ export class Game {
     this.stats.landings++;
     // Recorded because it is the one patch of this world the survey has secured.
     this.landingSite = { x: this.lander.x, y: this.terrain.heightAt(this.lander.x) };
+    this.landingClass = this.terrain.terrainClassAt(this.lander.x);
+    const named = { summit: 'HIGH GROUND', crater: 'A CRATER FLOOR', basin: 'LOW GROUND',
+                    shore: 'THE SHORELINE', slope: 'OPEN SLOPE' }[this.landingClass];
+    const owed = this.survey.pending('LANDED')
+      .filter((e) => e.terrainClass && e.terrainClass !== this.landingClass).length;
+    setTimeout(() => {
+      if (this.state !== 'flight') return;
+      this.hud.say(owed
+        ? `DOWN ON ${named} — ${owed} READINGS NEED OTHER GROUND`
+        : `DOWN ON ${named}`, 4);
+    }, 4200);
     this.audio.thud();
     this.r.shake = 0.25 + harshness * 0.5;
     this.hud.say(harshness < 0.05
@@ -491,6 +510,20 @@ export class Game {
     this.showDebrief({ raw, care, bonus, earned });
   }
 
+  // Brightness is adjustable without leaving the cockpit; squinting at a menu
+  // to fix the fact that you cannot see is the wrong way round.
+  brightnessKeys() {
+    const inp = this.input;
+    let d = 0;
+    if (inp.hit('brighter')) d = 1;
+    if (inp.hit('dimmer')) d = -1;
+    if (!d) return;
+    const e = clamp(Math.round((display.exposure + d * 0.15) * 100) / 100, 0, 2.5);
+    setDisplay({ exposure: e });
+    this.r.resize();
+    this.hud.say(`DISPLAY BRIGHTNESS ${(e / 2.5 * 100).toFixed(0)}%`, 1.8);
+  }
+
   /* -------------------------------------------------------- rendering --- */
   render(dt) {
     const r = this.r;
@@ -519,6 +552,7 @@ export class Game {
     }
     if (this.explorer) r.drawExplorer(this.explorer, this.terrain, this.t);
     this.drawAltimeter();
+    r.applyExposure();
   }
 
   // Where to walk next: the lander, and the nearest site still owing a reading.
@@ -629,6 +663,7 @@ export class Game {
              <button class="btn ghost" data-a="go">SKIP — GO STRAIGHT OUT</button>`}
         ${seen ? '<button class="btn ghost" data-a="log">FIELD CATALOGUE</button>' : ''}
         ${seen ? '<button class="btn ghost" data-a="refit">REFIT</button>' : ''}
+        <button class="btn ghost" data-a="display">DISPLAY</button>
         ${seen ? '<button class="btn ghost" data-a="wipe">ERASE LOG</button>' : ''}
       </div>
       <p class="lede" style="font-size:9.5px;color:var(--ink-3)">
@@ -643,6 +678,7 @@ export class Game {
         if (a === 'train') this.startTraining();
         if (a === 'log') this.showCatalog(() => this.showTitle());
         if (a === 'refit') this.showRefit(() => this.showTitle());
+        if (a === 'display') this.showDisplay(() => this.showTitle());
         if (a === 'wipe') { wipe(); location.reload(); }
       };
     });
@@ -864,6 +900,63 @@ export class Game {
         }
         if (e.target.closest('[data-a="back"]')) { this.close(); back(); }
       };
+    });
+  }
+
+  showDisplay(back) {
+    const row = (key, label, min, max, step, fmt, note) => `
+      <div class="up">
+        <div>
+          <h4>${label} · <b id="d-${key}-v">${fmt(display[key])}</b></h4>
+          <p>${note}</p>
+          <input class="slider" type="range" id="d-${key}" min="${min}" max="${max}" step="${step}" value="${display[key]}">
+        </div>
+      </div>`;
+    this.open(`
+      <h1 style="font-size:clamp(16px,2.6vmin,26px)">DISPLAY<small>THESE SETTINGS ARE SAVED</small></h1>
+      <p class="lede">Screens differ enormously, and a dark instrument display is exactly the kind of
+      image that disappears on a bright panel in a lit room. Set it so the terrain line and the ground
+      are comfortably visible — <em>brightness is also on <kbd>[</kbd> and <kbd>]</kbd> while you fly</em>.</p>
+      <div style="display:grid;gap:.6em">
+        ${row('exposure', 'BRIGHTNESS', 0, 2.5, 0.05, (v) => `${(v / 2.5 * 100) | 0}%`,
+              'Lifts the whole scene. The single most effective control if you cannot see the ground.')}
+        ${row('contrast', 'GROUND AND SKY', 0.2, 2.2, 0.05, (v) => `${(v * 100) | 0}%`,
+              'How light the planet\'s own surfaces are drawn, before the brightness lift.')}
+        ${row('weight', 'LINE WEIGHT', 0.6, 3, 0.1, (v) => `${v.toFixed(1)}×`,
+              'Thickness of every stroke. Raise it on a large or high-density display.')}
+        ${row('crt', 'CRT EFFECT', 0, 1.5, 0.05, (v) => v < 0.02 ? 'OFF' : `${(v * 100) | 0}%`,
+              'Scanlines and vignette. Costs some contrast; turn it off entirely if you like.')}
+      </div>
+      <div class="btnrow">
+        <button class="btn" data-a="back">DONE</button>
+        <button class="btn ghost" data-a="reset">RESET</button>
+      </div>`, (root) => {
+      const sync = () => {
+        for (const k of ['exposure', 'contrast', 'weight', 'crt']) {
+          const el = root.querySelector(`#d-${k}`);
+          if (el) el.value = display[k];
+        }
+      };
+      root.oninput = (e) => {
+        const el = e.target.closest('input[type=range]');
+        if (!el) return;
+        const key = el.id.slice(2);
+        setDisplay({ [key]: parseFloat(el.value) });
+        this.r.resize();
+        const out = root.querySelector(`#d-${key}-v`);
+        if (out) {
+          out.textContent = key === 'weight' ? `${display[key].toFixed(1)}×`
+            : key === 'crt' ? (display[key] < 0.02 ? 'OFF' : `${(display[key] * 100) | 0}%`)
+            : key === 'exposure' ? `${(display[key] / 2.5 * 100) | 0}%`
+            : `${(display[key] * 100) | 0}%`;
+        }
+      };
+      root.onclick = (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        if (a === 'reset') { resetDisplay(); this.r.resize(); this.showDisplay(back); }
+        if (a === 'back') { this.close(); back(); }
+      };
+      sync();
     });
   }
 

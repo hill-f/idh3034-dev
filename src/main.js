@@ -2,7 +2,9 @@
 
 import { Game } from './game.js';
 import { Input } from './input.js';
+import { loadDisplay } from './display.js';
 
+loadDisplay();
 const canvas = document.getElementById('scene');
 const input = new Input();
 const game = new Game(canvas, input);

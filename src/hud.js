@@ -87,15 +87,16 @@ export class Hud {
     const e = this.el;
     e.eva.hidden = false;
     const o2 = ex.oxygen / ex.oxygenMax;
-    this.bar(e.o2, e.o2V, o2, `${Math.round(ex.oxygen)}s`, o2 < 0.25 ? 'alarm' : '');
+    this.bar(e.o2, e.o2V, o2, `${Math.round(ex.oxygen)}s`,
+             ex.recharging ? 'good' : o2 < 0.25 ? 'alarm' : '');
     const st = clamp(ex.strain(), 0, 1);
     this.bar(e.strain, e.strainV, st, `${Math.round(st * 100)}%`, st > 0.7 ? 'alarm' : 'warn');
     e.suit.textContent = String(ex.suit);
     e.toship.textContent = `${Math.round(distToShip)} m`;
     const m = ex.margin ?? 999;
-    const txt = m > 900 ? '—' : `${Math.max(0, Math.round(m))} s`;
+    const txt = ex.recharging ? 'RECHARGING' : m > 900 ? '—' : `${Math.max(0, Math.round(m))} s`;
     if (e.margin.textContent !== txt) e.margin.textContent = txt;
-    const cls = m < 8 ? 'bad' : m < 22 ? 'warn' : '';
+    const cls = ex.recharging ? 'good' : m < 8 ? 'bad' : m < 22 ? 'warn' : '';
     if (e.margin._c !== cls) { e.margin.className = `val ${cls}`; e.margin._c = cls; }
   }
   hideEva() { this.el.eva.hidden = true; }
@@ -153,10 +154,13 @@ export class Hud {
     const counts = {};
     for (const en of survey.entries) {
       if (survey.has(en.id)) continue;
-      const key = canRead(ship, en) ? en.mode : 'NO INSTRUMENT';
+      const key = !canRead(ship, en) ? 'NO INSTRUMENT'
+        : en.requires ? en.requires : en.mode;
       counts[key] = (counts[key] || 0) + 1;
     }
-    const order = ['ORBIT', 'SKY', 'LANDED', 'FOOT', 'NO INSTRUMENT'];
+    const order = ['ORBIT', 'SKY', 'LANDED', 'FOOT',
+      ...Object.keys(counts).filter((k) => k.startsWith('LAND ON')).sort(),
+      'NO INSTRUMENT'];
     this.rows(this.el.todo, order.filter((k) => counts[k]).map((k) =>
       [k === 'ORBIT' ? 'REMOTE' : k, String(counts[k]), k === 'NO INSTRUMENT' ? 'locked' : '']));
   }
