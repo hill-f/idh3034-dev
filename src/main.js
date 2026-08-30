@@ -3,6 +3,7 @@
 import { Game } from './game.js';
 import { Input } from './input.js';
 import { loadDisplay } from './display.js';
+import { DEBUG_BUILD } from './debug.js';  // remove before release
 
 loadDisplay();
 const canvas = document.getElementById('scene');
@@ -14,6 +15,9 @@ window.__game = game; // handy for debugging from the console
 const wake = () => { game.audio.init(); game.audio.resume(); };
 window.addEventListener('pointerdown', wake, { once: true });
 window.addEventListener('keydown', wake, { once: true });
+
+// A debug build should never be shippable without it being obvious on screen.
+if (DEBUG_BUILD) document.getElementById('debug-badge').hidden = false;
 
 const muteBtn = document.getElementById('mute');
 muteBtn.addEventListener('click', () => {

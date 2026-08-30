@@ -271,7 +271,9 @@ export class Lander {
     this.dead = true;
     this.deadReason = reason;
     this.throttle = 0;
-    this.impact += 30;
+    // A wreck: everything an abandoned lander leaves behind, scattered, plus
+    // whatever the impact did to the ground it hit.
+    this.impact += 45;
     game?.onDestroyed?.(reason);
   }
 

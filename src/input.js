@@ -13,6 +13,7 @@ const MAP = {
   KeyM: 'map',
   KeyU: 'refit',
   KeyC: 'catalog',
+  Backquote: 'debug',           // remove before release
   BracketRight: 'brighter',
   BracketLeft: 'dimmer',
   Escape: 'back',

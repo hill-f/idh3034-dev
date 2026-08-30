@@ -11,6 +11,7 @@ import { Hud } from './hud.js';
 import { Audio } from './audio.js';
 import { load, save, wipe } from './save.js';
 import { display, setDisplay, resetDisplay, DEFAULTS } from './display.js';
+import { DEBUG_BUILD, debugRefill } from './debug.js';  // remove before release
 import { clamp, lerp, wrap, wrapDelta, commas, sig, smoothstep, approach } from './util.js';
 
 const OVERLAY = document.getElementById('overlay');
@@ -65,6 +66,7 @@ export class Game {
     this._toldAbout = new Set();
     this.landingSite = null;
     this.landingClass = null;
+    this.abandoned = false;
     this.evaLocked = false;
     this.paused = false;
     this.ascending = false;
@@ -454,10 +456,12 @@ export class Game {
         <button class="btn ghost" data-a="refit">REFIT</button>
         <button class="btn ghost" data-a="log">FIELD CATALOGUE</button>
         <button class="btn ghost" data-a="display">DISPLAY</button>
+        ${DEBUG_BUILD ? '<button class="btn ghost" data-a="refill">DEBUG — REFILL</button>' : ''}
       </div>`, (root) => {
       root.onclick = (e) => {
         const a = e.target.closest('[data-a]')?.dataset.a;
         if (a === 'resume') back();
+        if (a === 'refill') { back(); this.hud.say(debugRefill(this), 2.6); }
         if (a === 'leave') { back(); this.beginAscent(); }
         if (a === 'refit') this.showRefit(() => this.showFlightMenuAgain());
         if (a === 'log') this.showCatalog(() => this.showFlightMenuAgain());
@@ -481,8 +485,13 @@ export class Game {
     const need = Math.sqrt(2 * this.flight.g * climb) + this.flight.g * 6;
     const dvPerUnit = 26 / 1.45;                    // see the burn rate in Lander.update
     if (l.fuel * dvPerUnit < need * 1.05) {
-      this.impact += 6;
-      this.hud.say('INSUFFICIENT PROPELLANT — LANDER ABANDONED, ORBITER RECOVERY', 4);
+      // An intact spacecraft left on the surface for good: batteries, isotopes
+      // and a few hundred kilos of hardware that will outlast the survey by
+      // geological time. That is not a footnote, it is the worst single thing
+      // most visits will do.
+      this.impact += 36;
+      this.abandoned = true;
+      this.hud.say('INSUFFICIENT PROPELLANT — LANDER ABANDONED, ORBITER RECOVERY', 4.5);
       this.audio.alarm();
       this.depart();
       return;
@@ -559,6 +568,10 @@ export class Game {
   // to fix the fact that you cannot see is the wrong way round.
   brightnessKeys() {
     const inp = this.input;
+    if (DEBUG_BUILD && inp.hit('debug')) {         // remove before release
+      this.hud.say(debugRefill(this), 2.6);
+      this.audio.chime(920);
+    }
     let d = 0;
     if (inp.hit('brighter')) d = 1;
     if (inp.hit('dimmer')) d = -1;
@@ -833,7 +846,9 @@ export class Game {
 
     this.open(`
       <h1 style="font-size:clamp(18px,3vmin,32px)">${p.name.toUpperCase()}<small>${p.designation} · ${p.coords.sector} · SURVEY CLOSED</small></h1>
-      <p class="lede">${fieldNote(p, s)}</p>
+      <p class="lede">${fieldNote(p, s)}${this.abandoned
+        ? ' <em>A lander is still down there, and will be for as long as the rock lasts.</em>'
+        : ''}</p>
       <div class="rule"></div>
       <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
         <div class="card" style="cursor:default"><h3>${s.count}/${s.total}</h3><div class="sub">READINGS</div></div>

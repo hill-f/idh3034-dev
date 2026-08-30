@@ -172,8 +172,8 @@ export class Hud {
     e.impactNote.textContent =
       value < 1 ? 'No trace left so far.'
       : value < 12 ? 'Minor disturbance. Within tolerance.'
-      : value < 35 ? 'This world will remember the visit.'
-      : value < 70 ? 'Significant damage on record.'
+      : value < 30 ? 'This world will remember the visit.'
+      : value < 60 ? 'Hardware left behind. Significant damage on record.'
       : 'You are doing harm. Consider leaving.';
   }
 

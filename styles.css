@@ -64,6 +64,10 @@ body{
 #plate .dim{color:var(--ink-4)}
 #plate b{color:var(--ink-2);font-weight:400}
 #plate span:first-child{color:var(--ink-2);letter-spacing:.5em}
+#debug-badge{color:var(--alarm);letter-spacing:.24em;border:1px solid currentColor;
+  padding:.15em .6em;border-radius:2px}
+#debug-badge kbd{font:inherit}
+
 #mute{
   margin-left:auto;background:none;border:1px solid var(--ink-4);color:var(--ink-3);
   font:inherit;letter-spacing:0;padding:.25em .8em;border-radius:3px;cursor:pointer;

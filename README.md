@@ -142,6 +142,18 @@ remaining life support. What the planet sounds like follows its own physics:
 air density decides how much of the engine reaches you, and a vacuum world is
 silent apart from the hull.
 
+## Removing the debug aid
+
+This build ships a development refill: <kbd>`</kbd> or the **DEBUG — REFILL**
+button on the `Esc` menu tops up propellant, hull and life support. A red **DEBUG
+BUILD** badge sits on the console plate whenever it is active, so it cannot go
+out unnoticed.
+
+To remove it: set `DEBUG_BUILD` to `false` in `src/debug.js`, or delete that file
+and the four references to it — the imports in `src/game.js` and `src/main.js`,
+the `debug` key in `src/input.js`, and the `#debug-badge` span in `index.html`.
+Each of them is commented `remove before release`.
+
 ## The point
 
 There is no goal and no ending. Credits buy refits; refits either widen the
@@ -149,9 +161,12 @@ envelope you can survive or widen the set of things you can measure. Nothing in
 the shop makes you better at breaking a planet.
 
 Disturbance is tracked and it costs you: hard landings, exhaust wash over living
-ground, charging at wildlife, every core the drill takes, and — most of all —
-putting a lander into a hillside. A survey closed at **NON-INVASIVE** pays full
-value. A destructive one does not.
+ground, charging at wildlife, every core the drill takes, and — far above all of
+those — leaving a spacecraft behind. Putting a lander into a hillside costs 45%;
+running the tank dry and abandoning an intact one on the surface costs 36%,
+because batteries, isotopes and a few hundred kilos of hardware will outlast the
+survey by geological time either way. A survey closed at **NON-INVASIVE** pays
+full value. A destructive one does not.
 
 ## What makes the numbers hold together
 
