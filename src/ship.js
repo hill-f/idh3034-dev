@@ -14,6 +14,9 @@ const BANDS_EXO_FLOOR = 0.78;
 // at one g. Scaled by local gravity, this is what separates "walking over
 // broken ground" from "bouncing over it".
 const STEP_DOWN = 0.5;
+// Waist height on a suited figure, in metres. The tallest step you can pull
+// yourself up onto with nothing but your arms, at one g.
+const WAIST = 0.9;
 import { stat, UPGRADES } from './upgrades.js';
 
 const R_GAS = 8.314462;
@@ -507,15 +510,29 @@ export class Explorer {
     this.jetFuel = 1;          // 0..1, refills on the ground
     this.umbilical = stat(flight.ship, 'umbilical');
     this.maxGrade = stat(flight.ship, 'climb');
+    this.beacon = stat(flight.ship, 'beacon');
+    this.beaconTier = Math.max(0, UPGRADES.beacon.levels.indexOf(this.beacon));
+    // Ground you can pull yourself onto without any of that: waist height, and
+    // more where gravity is weak enough to make it easy.
+    this.mantleMax = WAIST * clamp(Math.sqrt(9.80665 / Math.max(flight.g, 0.05)), 0.75, 2.6);
     // Pack thrust, as a net fraction of local gravity. Negative means the pack
     // cannot hold you up at all — held down it slows a fall instead, which is
     // what an unfitted suit gets you.
     this.packNet = stat(flight.ship, 'pack');
     const packTier = Math.max(0, UPGRADES.pack.levels.indexOf(this.packNet));
+    this.packTier = packTier;
     // Charge, and how fast holding it spends the charge. Both improve with the
     // pack, so an unfitted one is a few seconds of assistance and no more.
     this.packBurn = [0.85, 0.62, 0.46, 0.34][packTier] ?? 0.85;
     this.packKick = [0.55, 0.85, 1.15, 1.5][packTier] ?? 0.55;
+    // A fixed pack points straight up and is only ever lift. From the second
+    // tier it gimbals, which is what turns it from a step-ladder into a way of
+    // covering ground — and into something you can hurt yourself with.
+    this.packGimbal = packTier >= 1;
+    this.packTiltMax = [0, 1.05, 1.22, 1.35][packTier] ?? 0;   // radians from upright
+    this.packTurn = [0, 2.0, 2.6, 3.2][packTier] ?? 0;         // rad/s toward the wanted lean
+    this.attitude = 0;        // 0 upright, +ve leaning the way you are facing
+    this.attVel = 0;
     // Height governor. Net thrust held for a few seconds integrates without
     // limit, which turned the top-tier pack into an aircraft — a hundred and
     // ninety metres up on one charge. A survey pack is for getting over broken
@@ -527,6 +544,25 @@ export class Explorer {
     this.warnings = [];
     this.dead = false;
     this.dust = [];
+  }
+
+  // The top of a step, if what is ahead is a step rather than a wall. Looks a
+  // couple of metres past the obstruction for ground that has stopped rising:
+  // a bench you can get a knee onto returns its height, a slope that keeps
+  // going up returns null and stays a slope.
+  mantleTop(fromX) {
+    const t = this.f.t;
+    const dir = Math.sign(this.vx) || this.face;
+    let top = -Infinity;
+    for (let d = 0.2; d <= 2.4; d += 0.2) {
+      const h = t.surfaceAt(fromX + dir * d);
+      if (h > top) top = h;
+      // Flat enough to stand on within reach: that is a step.
+      if (d >= 0.8 && Math.abs(t.surfaceAt(fromX + dir * (d + 0.6)) - h) < 0.35) {
+        return top;
+      }
+    }
+    return null;
   }
 
   walkSpeed() {
@@ -567,9 +603,13 @@ export class Explorer {
     const walkSpeed = this.walkSpeed();
     const ax = input.axis();
     if (ax) this.face = ax;
-    // Ground handling is snappy; in the air you keep most of your momentum.
+    // Ground handling is snappy; in the air you keep most of your momentum, and
+    // under power you keep all of it — steering a flight with the walk
+    // controller would drag a cruise back to walking pace in a couple of
+    // seconds and there would be no cruise.
     const target = ax * walkSpeed;
-    this.vx = approach(this.vx, target, this.onGround ? (ax ? 20 : 15) : 3.4, dt);
+    const grip = this.onGround ? (ax ? 20 : 15) : (this.packHeld ? 0 : 3.4);
+    this.vx = approach(this.vx, target, grip, dt);
 
     this.coyote = this.onGround ? 0.11 : this.coyote - dt;
     if (input.hit('thrust') && this.coyote > 0 && this.jetFuel > 0.2) {
@@ -585,24 +625,49 @@ export class Explorer {
     }
     // Keep holding and the pack keeps pushing, for as long as there is charge in
     // it. That is what makes broken ground crossable rather than merely survivable.
+    // The pack, held. Everything interesting about it is here: it gimbals, so
+    // where it points decides whether you are climbing or travelling, and you
+    // cannot point it anywhere instantly.
     const sustaining = !this.onGround && input.held('thrust') && this.jetFuel > 0;
     if (sustaining) {
       const height = this.y - f.t.surfaceAt(this.x);
-      // Authority tails off as the governor height is approached rather than
-      // cutting out at it, so the pack settles at its ceiling instead of
-      // stuttering against it.
-      const authority = clamp(1 - (height - this.packCeiling * 0.6) /
-                                  (this.packCeiling * 0.4), 0, 1);
-      this.jetting = Math.max(this.jetting, 0.12 * (0.4 + authority * 0.6));
+      // The governor limits how high you can climb. It must not limit how hard
+      // you can brake: suppressing thrust by height meant that holding the pack
+      // during a fall from any real height did nothing at all while still
+      // draining the charge, which is what "the bar drains but has no effect"
+      // was. Falling, you always get the full pack; climbing, it tails off as
+      // the ceiling is approached so it settles there rather than stuttering.
+      const governed = clamp(1 - (height - this.packCeiling * 0.6) /
+                                 (this.packCeiling * 0.4), 0, 1);
+      const lift = this.vy < 0 ? 1 : governed;
+
+      // Where the pack is being asked to point. Holding into your own direction
+      // of travel leans further over; holding against it brings you back
+      // through upright and out the other side, which is how you brake — you
+      // cannot reverse in the air, you have to turn round first.
+      const wantLean = this.packGimbal ? ax * this.packTiltMax : 0;
+      const turn = this.packTurn * dt;
+      this.attitude += clamp(wantLean - this.attitude, -turn, turn);
+
+      const thrust = g * (1 + this.packNet);
+      const sin = Math.sin(this.attitude), cos = Math.cos(this.attitude);
+      // Gravity is subtracted below for everything airborne, so the vertical
+      // component here is the pack's whole output along its own axis.
+      this.vy += thrust * cos * lift * dt;
+      this.vx += thrust * sin * dt;
+      this.jetting = Math.max(this.jetting, 0.12 * (0.4 + lift * 0.6));
       this.jetFuel = Math.max(0, this.jetFuel - dt * this.packBurn);
-      // Gravity is subtracted below for everything airborne, so this adds the
-      // pack's own thrust: (1 + net) * g upward against 1 g down.
-      this.vy += g * (1 + this.packNet * authority) * dt * authority;
       this.packHeld = true;
+      this.flying = Math.abs(this.attitude) > 0.25;
       this.thrustingLow = height < 14;
     } else {
       this.packHeld = false;
+      this.flying = false;
       this.thrustingLow = false;
+      // Let go and you swing back feet-down. You do not get to land sideways
+      // by accident, but you do have to wait for it.
+      const settle = (this.onGround ? 12 : 3.4) * dt;
+      this.attitude += clamp(-this.attitude, -settle, settle);
     }
     this.jetting = Math.max(0, this.jetting - dt);
     this.jetFuel = Math.min(1, this.jetFuel + dt * (this.onGround ? 0.42 : 0.03));
@@ -617,9 +682,28 @@ export class Explorer {
     const grade = (ahead - standing) / run;          // rise over run, uphill positive
     this.grade = this.onGround ? grade : 0;
     if (this.onGround && grade > this.maxGrade) {
-      this.vx = 0;
-      this.blocked = 0.3;
+      // Too steep to walk. Before refusing, see whether it is simply a step:
+      // ground that rises and then levels off within reach of your own arms is
+      // something you pull yourself onto, not a wall. Waist height at one g,
+      // and more where gravity makes it easy.
+      const lip = this.mantleTop(nextX);
+      if (lip !== null && lip - standing <= this.mantleMax) {
+        this.x = nextX;
+        this.y = lip;
+        this.vy = 0;
+        this.onGround = true;
+        this.mantling = 0.25;
+        this.blocked = 0;
+      } else {
+        this.vx = 0;
+        this.blocked = 0.3;
+        // Anything taller wants the pack or the rig. The pack will do it and
+        // costs you on the disturbance figure; the rig does it for nothing,
+        // which is the entire argument for buying one.
+        this.needsLift = true;
+      }
     } else {
+      this.needsLift = false;
       // Uphill within the limit still slows you down, steeply so near the limit.
       if (this.onGround && grade > 0.15) {
         const toll = clamp(grade / Math.max(this.maxGrade, 0.01), 0, 1);
@@ -628,6 +712,7 @@ export class Explorer {
       this.x = nextX;
       this.blocked = Math.max(0, (this.blocked || 0) - dt);
     }
+    this.mantling = Math.max(0, (this.mantling || 0) - dt);
     this.y += this.vy * dt;
 
     const ground = f.t.surfaceAt(this.x);
@@ -656,17 +741,46 @@ export class Explorer {
       this.y = ground; this.vy = 0; this.onGround = true; this.coyote = 0.11;
     }
 
+    // Flying into a slope. The ground stops you at your feet, but a face you
+    // drive into sideways is a wall, and hitting a wall at flying speed is not
+    // a landing. Checked before the touchdown test because at speed you reach
+    // the face well before your feet reach the floor.
+    if (!this.onGround && Math.abs(this.vx) > 6) {
+      const dir = Math.sign(this.vx);
+      const ahead = f.t.surfaceAt(wrap(this.x + dir * 1.6, f.t.width));
+      const face = (ahead - this.y) / 1.6;
+      if (face > 1.1) {
+        const smack = Math.abs(this.vx) * clamp(face, 0, 3) * 0.5;
+        const safeH = 7 * (0.8 + this.suit * 0.2);
+        if (smack > safeH) {
+          const over = (smack - safeH) / safeH;
+          this.damage = clamp(this.damage + over * 0.5, 0, 1.4);
+          this.oxygen -= 5 + over * 16;
+          this.hurtFlash = 0.6;
+          game?.onSlam?.(this, Math.abs(this.vx), over);
+        }
+        this.vx *= -0.15;
+        this.attitude *= 0.3;
+      }
+    }
+
     if (this.y <= ground) {
       // Landing hard hurts the suit, and a damaged suit leaks life support for
-      // the rest of the walk. Enough of it and you are going home.
-      const safe = Math.max(9, 6.5 * Math.sqrt(g)) * (0.8 + this.suit * 0.2);
-      const hit = -this.vy;
+      // the rest of the walk. Enough of it and you are going home. The margin
+      // is deliberately tighter than it was: with a pack that will carry you
+      // thirty metres up, a fall has to cost something or there is no reason
+      // not to fly everywhere.
+      const safe = Math.max(6, 4.6 * Math.sqrt(g)) * (0.8 + this.suit * 0.2);
+      // Coming down on your side rather than your feet: the legs are the only
+      // part of the suit built to absorb an arrival.
+      const tilt = clamp(Math.abs(this.attitude) / 1.2, 0, 1);
+      const hit = Math.hypot(this.vy, this.vx * tilt) * (1 + tilt * 0.9);
       if (!this.onGround && hit > safe) {
         const over = (hit - safe) / safe;
-        this.damage = clamp(this.damage + over * 0.55, 0, 1.4);
-        this.oxygen -= 6 + over * 22;
+        this.damage = clamp(this.damage + over * 0.85, 0, 1.4);
+        this.oxygen -= 8 + over * 30;
         this.hurtFlash = 0.6;
-        game?.onFall?.(this, hit, over);
+        game?.onFall?.(this, hit, over, tilt);
       }
       this.y = ground; this.vy = 0; this.onGround = true;
     } else if (this.y > ground + 0.4) this.onGround = false;
@@ -722,7 +836,11 @@ export class Explorer {
     if (p.hazards.corrosive) w.push({ t: 'CORROSIVE ATMOSPHERE', s: 1 });
     if (this.damage > 0.7) w.push({ t: `SUIT BREACH — ${(this.damage * 100).toFixed(0)}%`, s: 2 });
     else if (this.damage > 0.15) w.push({ t: `SUIT DAMAGE ${(this.damage * 100).toFixed(0)}%`, s: 1 });
-    if (this.blocked > 0) w.push({ t: 'TOO STEEP TO CLIMB', s: 1 });
+    if (this.blocked > 0) {
+      w.push({ t: this.packGimbal ? 'TOO STEEP — HOLD THRUST TO GO OVER'
+                                  : 'TOO STEEP TO CLIMB', s: 1 });
+    }
+    if (this.jetFuel < 0.15 && !this.onGround) w.push({ t: 'PACK CHARGE LOW', s: 1 });
     const frac = this.oxygen / this.oxygenMax;
     if (frac < 0.12) w.push({ t: 'LIFE SUPPORT CRITICAL', s: 2 });
     else if (frac < 0.3) w.push({ t: 'LIFE SUPPORT RESERVE', s: 1 });

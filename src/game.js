@@ -197,7 +197,12 @@ export class Game {
     // down low it scours the surface, and living ground scours worst.
     if (ex.thrustingLow) {
       const living = this.terrain.floraNear(ex.x, 12);
-      this.impact += dt * (living ? 2.4 : 0.5);
+      // Flying costs more than hovering: you are dragging a plume across the
+      // ground rather than standing over one patch of it. The climbing rig
+      // gets you up the same slope for nothing, which is the whole argument
+      // for buying one.
+      const flying = ex.flying ? 1.9 : 1;
+      this.impact += dt * (living ? 2.4 : 0.5) * flying;
       if (living && !this._washedFlora) {
         this._washedFlora = true;
         this.hud.say('THRUSTER WASH OVER STANDING GROWTH', 2.8);
@@ -230,7 +235,9 @@ export class Game {
     this.hud.warnings(ex.warnings);
     this.hud.hints(d < 11
       ? '<kbd>F</kbd> BOARD LANDER · SUIT RECHARGING FROM SHIP'
-      : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP, HOLD TO FLY · <kbd>E</kbd> SURVEY · ' +
+      : `<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> ${ex.packGimbal
+            ? 'JUMP · <kbd>W</kbd>+<kbd>A</kbd><kbd>D</kbd> FLY'
+            : 'JUMP, HOLD FOR LIFT'} · <kbd>E</kbd> SURVEY · ` +
         '<kbd>V</kbd> LOOK AHEAD · <kbd>ESC</kbd> MENU');
   }
 
@@ -450,13 +457,28 @@ export class Game {
 
   // Suit damage from a fall. The suit is the only thing between the survey and
   // the atmosphere, so this reads as an emergency rather than a scratch.
-  onFall(ex, hit, over) {
+  onFall(ex, hit, over, tilt = 0) {
     this.audio.thud();
     this.r.shake = Math.max(this.r.shake, 0.2 + Math.min(over, 2) * 0.3);
     this.audio.alarm();
+    // Coming down badly scars the ground as well as the suit.
+    this.impact += Math.min(over, 3) * 1.6;
     this.hud.say(ex.damage > 0.7
       ? `SUIT BREACH — ${hit.toFixed(0)} m/s IMPACT. GET BACK TO THE LANDER.`
-      : `HARD LANDING — ${hit.toFixed(0)} m/s. SUIT INTEGRITY ${(100 - ex.damage * 100).toFixed(0)}%`, 3.6);
+      : tilt > 0.45
+      ? `CAME DOWN SIDEWAYS — ${hit.toFixed(0)} m/s. INTEGRITY ${(100 - ex.damage / 1.4 * 100).toFixed(0)}%`
+      : `HARD LANDING — ${hit.toFixed(0)} m/s. INTEGRITY ${(100 - ex.damage / 1.4 * 100).toFixed(0)}%`, 3.6);
+  }
+
+  // Driven into a slope face under power. Worse than a fall, because you did it
+  // on purpose and at whatever speed you had built up.
+  onSlam(ex, speed, over) {
+    this.audio.thud();
+    this.audio.alarm();
+    this.r.shake = Math.max(this.r.shake, 0.35 + Math.min(over, 2) * 0.3);
+    this.impact += Math.min(over, 3) * 2.4;
+    this.hud.say(`FLEW INTO THE SLOPE AT ${speed.toFixed(0)} m/s — ` +
+                 `INTEGRITY ${(100 - ex.damage / 1.4 * 100).toFixed(0)}%`, 3.6);
   }
 
   /* -------------------------------------------------------------- EVA --- */
@@ -682,17 +704,25 @@ export class Game {
   }
 
   // Where to walk next: the lander, and the nearest site still owing a reading.
+  // Where to walk next. The lander is your own transponder and is always on the
+  // display; a site has to be inside the beacon's range to register at all, and
+  // the range in metres is a further tier on top of that. Without either you
+  // are looking for it the way you would actually have to.
   bearings() {
     const ex = this.explorer, t = this.terrain;
-    const out = [{ x: this.lander.x, label: 'LANDER', colour: INK,
+    const range = ex.beacon;
+    const showRange = ex.beaconTier >= 2;
+    const out = [{ x: this.lander.x, label: 'LANDER', colour: INK, row: 0, range: true,
                    dist: wrapDelta(ex.x, this.lander.x, t.width) }];
     let best = null, bestD = Infinity;
     for (const s of t.sites) {
       if (s.scanned) continue;
       const d = wrapDelta(ex.x, s.x, t.width);
+      if (Math.abs(d) > range) continue;
       if (Math.abs(d) < Math.abs(bestD)) { bestD = d; best = s; }
     }
-    if (best) out.push({ x: best.x, label: best.label, colour: WARN, dist: bestD });
+    if (best) out.push({ x: best.x, label: best.label, colour: WARN, row: 1,
+                         range: showRange, dist: bestD });
     return out;
   }
 

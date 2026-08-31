@@ -82,6 +82,7 @@ id selector can resurrect it.
 | | |
 |---|---|
 | `W` / `↑` / `Space` | main engine — on foot, tap to jump and hold to run the pack |
+| `W` + `A` `D` | on foot, with a gimballed pack: pitch over and fly across the surface |
 | `Shift` + `W` | vernier throttle — a third of the power, for trimming a descent |
 | `A` `D` / `←` `→` | rotate |
 | `Shift` + `A` `D` | lateral thrusters — slide sideways, staying upright |
@@ -137,15 +138,29 @@ the record.
    read at human scale, and metre-scale features that were below the sampling
    rate from the air — boulders, spires, pressure ridges, fissures — become
    things to climb over, jump across and fall into. The suit's pack is what
-   makes a jump go as high as it does, and holding the key keeps it firing while
-   there is charge in it. Unfitted it is modest on purpose — a step over a
-   boulder, and held down it only slows a fall; the **thruster pack** refit buys
-   real lift, a bigger charge, and a higher governor. It always has a governor:
-   sustained thrust with no ceiling turns a survey pack into an aircraft.
+   makes a jump go as high as it does, and holding it keeps the pack firing
+   while there is charge. Unfitted it is modest on purpose: enough to lift you
+   clear of waist-high ground, and enough — always — to arrest a fall. The
+   governor limits how high you can *climb*, never how hard you can brake.
+   From the second tier the pack **gimbals**. Hold thrust and a direction and
+   you pitch over and drive across the surface: a long jump under heavy gravity,
+   a low cruise under light one, and a way home when the margin is tight. You
+   cannot reverse in the air — holding the other way rotates you back through
+   upright first, which is also how you brake against your own momentum, and
+   letting go swings your feet back down. Flying costs you on the disturbance
+   figure; the climbing rig gets you up the same slope for nothing, which is the
+   whole argument for buying one. Coming down sideways, or flying into a slope
+   face, tears the suit and scars the ground.
+   Ground that only rises to about your waist is not an obstacle: walk into it
+   and you pull yourself up, and where gravity is weak you manage a good deal
+   more than waist height. Anything taller wants the pack or the rig.
    Walking keeps your feet on the ground. Under decent gravity you step down
    onto ground half a metre below without leaving it; under a fraction of a g
    you do not, and broken ground throws you off it, which is what low gravity is
    supposed to feel like.
+   A **site beacon** decides how far off a surveyable site registers at all.
+   Chevrons at the edge of the frame point back to the lander and to the nearest
+   site within range; from the third tier they carry the range in metres.
    Hold `V` to stand still and pull the camera back far enough to plan a route —
    at that scale the props, the sites and the wildlife drop below the sampling
    rate, exactly as they do from the air, so it buys reach at the cost of

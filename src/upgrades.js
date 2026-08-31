@@ -48,10 +48,18 @@ export const UPGRADES = {
   },
   pack: {
     label: 'SUIT THRUSTER PACK', unit: 'net g',
-    desc: 'Thrust the shoulder pack can hold against local gravity, and how long it holds it. ' +
-          'Unfitted it only slows a fall — enough to step off a ledge, not to fly. Each tier ' +
-          'buys real lift and a bigger charge.',
-    levels: [-0.18, 0.12, 0.38, 0.72], cost: [0, 190, 460, 1020],
+    desc: 'Thrust the shoulder pack holds against local gravity, and how long it holds it. ' +
+          'Unfitted it lifts you clear of waist-high ground and no further. From the second ' +
+          'tier it gimbals: hold up and a direction to pitch over and drive across the ' +
+          'surface — a long jump under heavy gravity, a low cruise under light. Flying costs ' +
+          'you on the disturbance figure; the climbing rig does not.',
+    levels: [0.16, 0.42, 0.68, 0.98], cost: [0, 190, 460, 1020],
+  },
+  beacon: {
+    label: 'SITE BEACON', unit: 'm range',
+    desc: 'How far off a surveyable site will register on the suit display. Chevrons at the ' +
+          'edge of the frame point the way; from the third tier they carry the range in metres.',
+    levels: [70, 220, 600, 1800], cost: [0, 140, 320, 700],
   },
   suit: {
     label: 'EVA SUIT', unit: 'index',

@@ -188,9 +188,10 @@ export const STEPS = [
   {
     id: 'site',
     title: 'FIELD WORK',
-    body: 'Amber markers are worth surveying. Chevrons at the screen edge point to the nearest one ' +
-          'and back to the lander. Stand at a marker and hold E. Standing beside the lander ' +
-          'recharges the suit, so work outward in trips rather than one long walk.',
+    body: 'Amber markers are worth surveying. Chevrons at the edge of the frame point back to ' +
+          'the lander, and to the nearest site the suit beacon can hear — a better beacon hears ' +
+          'further, and from the third tier it quotes the range. Stand at a marker and hold E. ' +
+          'Standing beside the lander recharges the suit, so work outward in trips.',
     done: (tu, g) => g.terrain.sites.some((s) => s.scanned),
   },
   {

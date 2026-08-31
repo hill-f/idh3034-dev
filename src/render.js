@@ -152,6 +152,24 @@ export class Renderer {
     // Every stroke and label is expressed in these units. A fixed 1px line is a
     // hairline on a large display; this keeps weights constant in apparent size.
     this.px = clamp(Math.min(this.w, this.h) / 720, 1, 2.6) * display.weight;
+    this.measureView();
+  }
+
+  // The canvas runs the full width of the console and the instrument panels are
+  // laid over it, so the scene the player can actually see is a window in the
+  // middle. Anything drawn at "the edge of the frame" has to mean the edge of
+  // that window: chevrons pinned to the canvas edge were being painted
+  // underneath the panels, which is why they were reported missing.
+  measureView() {
+    this.viewL = 0;
+    this.viewR = this.w;
+    try {
+      const c = this.c.getBoundingClientRect();
+      const l = document.getElementById('left')?.getBoundingClientRect();
+      const r = document.getElementById('right')?.getBoundingClientRect();
+      if (l && l.width) this.viewL = clamp(l.right - c.left, 0, this.w);
+      if (r && r.width) this.viewR = clamp(r.left - c.left, this.viewL + 40, this.w);
+    } catch { /* no layout yet; the full canvas is the best guess available */ }
   }
 
   /* ------------------------------------------------------- primitives --- */
@@ -1569,6 +1587,13 @@ export class Renderer {
 
     ctx.save();
     ctx.translate(px, py);
+    // Pitch. The figure rotates about the hips rather than the boots, so a lean
+    // reads as a body pivoting over rather than a plank tipping off its heels.
+    if (ex.attitude) {
+      ctx.translate(0, -H * 0.46);
+      ctx.rotate(-ex.attitude * Math.sign(face || 1));
+      ctx.translate(0, H * 0.46);
+    }
     ctx.scale(face, 1);                    // the suit faces the way it walks
 
     // Proportions as fractions of standing height, measured up from the boots.
@@ -1789,25 +1814,38 @@ export class Renderer {
   // carry chevrons pointing at them with a range in metres.
   drawBearings(marks) {
     const ctx = this.ctx;
-    const pad = 34;
+    // Inside the visible window, not the canvas: the panels cover the outer
+    // fifth of the canvas on each side.
+    const u = this.px;
+    const inset = 22 * u;
+    const left = this.viewL + inset, right = this.viewR - inset;
     for (const m of marks) {
       const px = this.sx(m.x);
-      const onScreen = px > pad && px < this.w - pad;
-      if (onScreen) continue;
-      const edge = px <= pad ? pad : this.w - pad;
-      const dir = px <= pad ? -1 : 1;
-      const y = this.h * 0.5;
+      if (px > left && px < right) continue;               // in view, no pointer needed
+      const edge = px <= left ? left : right;
+      const dir = px <= left ? -1 : 1;                     // which way it lies
+      // Stacked rather than all at mid-height, so the lander and a site do not
+      // draw on top of each other.
+      const y = this.h * (0.44 + (m.row || 0) * 0.09);
+      // A double chevron reads as a direction at a glance where a single one
+      // reads as a stray mark.
       this.glow(() => {
         ctx.beginPath();
-        ctx.moveTo(edge - dir * 7, y - 8);
-        ctx.lineTo(edge + dir * 7, y);
-        ctx.lineTo(edge - dir * 7, y + 8);
+        for (const o of [0, 9 * u]) {
+          ctx.moveTo(edge - dir * (9 * u) + dir * o, y - 11 * u);
+          ctx.lineTo(edge + dir * (2 * u) + dir * o, y);
+          ctx.lineTo(edge - dir * (9 * u) + dir * o, y + 11 * u);
+        }
         ctx.stroke();
-      }, m.colour, 1.2, 0.9);
-      this.text(m.label, edge - dir * 14, y - 20,
-                { size: 10, colour: m.colour, align: dir > 0 ? 'right' : 'left', alpha: 1 });
-      this.text(`${Math.round(Math.abs(m.dist))} m`, edge - dir * 14, y + 20,
-                { size: 10, colour: m.colour, align: dir > 0 ? 'right' : 'left', alpha: 0.85 });
+      }, m.colour, 1.6, 1);
+      // Label inward, into the scene, where there is room for it.
+      const tx = edge - dir * 16 * u;
+      const align = dir > 0 ? 'right' : 'left';
+      this.text(m.label, tx, y - 17 * u, { size: 10, colour: m.colour, align, alpha: 1 });
+      if (m.range) {
+        this.text(`${Math.round(Math.abs(m.dist))} m`, tx, y + 19 * u,
+                  { size: 10, colour: m.colour, align, alpha: 0.9 });
+      }
     }
   }
 
