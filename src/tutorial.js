@@ -107,7 +107,7 @@ export function trainingPlanet() {
     skyDepth: 1700,
     landable: true,
   };
-  planet.summary = 'a simulated world with standing water, and it is inhabited';
+  planet.summary = 'a simulated world with standing water';
 
   // Cheap self-check: the training body must obey the same rules as a real one.
   if (pressure <= 0.00612 || tSurf >= boilingPoint(pressure) || tSurf <= 273.15 - 18 * 0.06) {

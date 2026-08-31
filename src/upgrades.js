@@ -46,6 +46,13 @@ export const UPGRADES = {
           'without it anything worse than a scree slope turns you back.',
     levels: [0.55, 0.95, 1.6, 2.6], cost: [0, 260, 620, 1400],
   },
+  pack: {
+    label: 'SUIT THRUSTER PACK', unit: 'net g',
+    desc: 'Thrust the shoulder pack can hold against local gravity, and how long it holds it. ' +
+          'Unfitted it only slows a fall — enough to step off a ledge, not to fly. Each tier ' +
+          'buys real lift and a bigger charge.',
+    levels: [-0.18, 0.12, 0.38, 0.72], cost: [0, 190, 460, 1020],
+  },
   suit: {
     label: 'EVA SUIT', unit: 'index',
     desc: 'Thermal, pressure and radiation tolerance on foot, and time outside.',

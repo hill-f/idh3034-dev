@@ -10,6 +10,7 @@ const MAP = {
   KeyQ: 'level',
   ShiftLeft: 'strafe', ShiftRight: 'strafe',
   KeyF: 'eva',
+  KeyV: 'survey',               // hold on foot: pull the camera back to look ahead
   KeyM: 'map',
   KeyU: 'refit',
   KeyC: 'catalog',

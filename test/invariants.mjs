@@ -5,7 +5,7 @@
 
 import { generatePlanet, boilingPoint } from '../src/planet.js';
 import { generateTerrain } from '../src/terrain.js';
-import { buildCatalogue } from '../src/dataset.js';
+import { buildCatalogue, Survey, lifeStanding } from '../src/dataset.js';
 import { makeShip, migrateShip, stat, canRead, UPGRADES } from '../src/upgrades.js';
 
 const N = Number(process.argv[2]) || 3000;
@@ -100,6 +100,46 @@ for (let i = 0; i < N; i++) {
   if (p.landable) landable++;
   if (bio.present) withLife++;
   if (h.present && h.solvent === 'WATER' && !h.subsurface) withOcean++;
+}
+
+/* --- nothing may claim life the survey has not established -------------- */
+// The prose used to assert "and it is inhabited" from the generator's own
+// knowledge and then, two sentences later, admit nothing had been confirmed.
+// What is known about life is a property of the survey, never of the planet.
+{
+  let checkedLive = 0, checkedDead = 0;
+  for (let i = 0; i < 3000 && (checkedLive < 40 || checkedDead < 40); i++) {
+    const p = generatePlanet(`claim-${i}`);
+    if (/inhabit|sterile|\blife\b|biosphere|living/i.test(p.summary)) {
+      fail('the planet summary makes a claim about life');
+    }
+    const t = generateTerrain(p);
+    p._terrainSites = t.sites;
+    const sv = new Survey(p, buildCatalogue(p));
+    // Nothing collected: nothing may be claimed, on any world.
+    if (lifeStanding(p, sv).level !== 'UNSURVEYED') {
+      fail('life standing claims something before any reading was taken');
+    }
+    const live = p.bio.present && p.bio.tier !== 'DEEP SUBSURFACE';
+    if (live) checkedLive++; else checkedDead++;
+    // One remote line of evidence is never a detection.
+    const remote = ['diseq', 'ozone', 'redEdge', 'bioCoverage'].filter((id) => sv.byId.has(id));
+    if (remote.length) {
+      sv.collect(remote[0]);
+      if (lifeStanding(p, sv).level !== 'AMBIGUOUS') fail('one indication read as more than ambiguous');
+      if (remote.length > 1) {
+        sv.collect(remote[1]);
+        if (lifeStanding(p, sv).level !== 'INDICATED') fail('two indications did not read as indicated');
+      }
+    }
+    // In person settles it, in whichever direction the world actually goes.
+    if (sv.byId.has('lifeCall')) {
+      sv.collect('lifeCall');
+      const want = p.bio.present ? 'CONFIRMED' : 'REFUTED';
+      if (lifeStanding(p, sv).level !== want) fail('an in-person call did not settle the standing');
+    }
+  }
+  if (!checkedLive || !checkedDead) fail('did not see both inhabited and empty worlds');
 }
 
 /* --- a world with no surface must not be given a landscape -------------- */

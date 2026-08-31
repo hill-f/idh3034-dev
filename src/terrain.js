@@ -457,6 +457,27 @@ export function generateTerrain(planet) {
     },
     isSubmerged(x) { return this.seaLevel > 0 && this.heightAt(x) < this.seaLevel; },
 
+    // Somewhere to arrive. Entry has to happen over ground low enough that the
+    // ship starts in the top altitude band: the bands are fractions of a global
+    // ceiling, so a mountain under the entry point silently costs you the
+    // exosphere before you have touched a control.
+    kindestEntry(bandFloor) {
+      const cap = this.ceiling * (1 - bandFloor);
+      const ok = [];
+      for (let x = 0; x < this.width; x += this.step * 4) {
+        if (this.heightAt(x) <= cap) ok.push(x);
+      }
+      if (ok.length) return ok[Math.floor(Math.random() * ok.length)];
+      // Nowhere qualifies: take the lowest ground there is and accept the band.
+      let bx = 0, bh = Infinity;
+      for (let x = 0; x < this.width; x += this.step * 4) {
+        const h = this.heightAt(x);
+        if (h < bh) { bh = h; bx = x; }
+      }
+      return bx;
+    },
+    entryX(bandFloor) { return this.kindestEntry(bandFloor); },
+
     // The middle of the widest stretch of ground the legs would sit flat on.
     // Used to pick a forgiving entry point for the training descent; on a real
     // world, finding somewhere to set down is the job.

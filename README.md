@@ -81,7 +81,7 @@ id selector can resurrect it.
 
 | | |
 |---|---|
-| `W` / `↑` / `Space` | main engine — on foot, tap to jump and hold to keep flying |
+| `W` / `↑` / `Space` | main engine — on foot, tap to jump and hold to run the pack |
 | `Shift` + `W` | vernier throttle — a third of the power, for trimming a descent |
 | `A` `D` / `←` `→` | rotate |
 | `Shift` + `A` `D` | lateral thrusters — slide sideways, staying upright |
@@ -89,6 +89,7 @@ id selector can resurrect it.
 | `Q` | auto-level |
 | `F` | disembark / board the lander |
 | `E` | survey the site you are standing at (hold) |
+| `V` | on foot: hold to pull the camera back and look ahead |
 | `Esc` | pause menu — resume, leave the planet, catalogue, display |
 | `[` `]` | screen brightness |
 | `U` / `C` | refit (between visits) / field catalogue |
@@ -103,7 +104,13 @@ the record.
    are told about each depends on how good your remote sensing is; the lander's
    thrust-to-weight against that world's gravity is always shown, because you
    know your own ship.
-2. **Descend.** Readings live in altitude bands — exosphere, upper, mid, lower —
+2. **Descend.** A survey opens in the exosphere, every time, with the camera
+   tight on the ship and nothing else in frame; it pulls back over the next few
+   seconds as the scale of the place arrives. Where there is enough air and
+   something in it near enough to condensing, the engine lays a condensation
+   trail behind you — on a vacuum world it lays nothing, which is a reading in
+   itself.
+   Readings live in altitude bands — exosphere, upper, mid, lower —
    and the ladder down the left of the scene shows which bands still owe you
    data. A complete atmospheric profile means actually flying the whole column.
    The scale follows your altitude: from the top of the exosphere the lander is
@@ -131,8 +138,18 @@ the record.
    rate from the air — boulders, spires, pressure ridges, fissures — become
    things to climb over, jump across and fall into. The suit's pack is what
    makes a jump go as high as it does, and holding the key keeps it firing while
-   there is charge in it — enough to cross a chasm rather than merely survive
-   the edge of one. Held down close to the ground it scours the surface, and
+   there is charge in it. Unfitted it is modest on purpose — a step over a
+   boulder, and held down it only slows a fall; the **thruster pack** refit buys
+   real lift, a bigger charge, and a higher governor. It always has a governor:
+   sustained thrust with no ceiling turns a survey pack into an aircraft.
+   Walking keeps your feet on the ground. Under decent gravity you step down
+   onto ground half a metre below without leaving it; under a fraction of a g
+   you do not, and broken ground throws you off it, which is what low gravity is
+   supposed to feel like.
+   Hold `V` to stand still and pull the camera back far enough to plan a route —
+   at that scale the props, the sites and the wildlife drop below the sampling
+   rate, exactly as they do from the air, so it buys reach at the cost of
+   detail. Held down close to the ground it scours the surface, and
    that goes on the disturbance figure; over standing growth it goes on harder.
    Ground steeper than the suit's footing turns you back until you fit a
    **climbing rig**, and a fall the legs cannot absorb tears the suit: integrity
@@ -192,6 +209,14 @@ the `debug` key in `src/input.js`, and the `#debug-badge` span in `index.html`.
 Each of them is commented `remove before release`.
 
 ## The point
+
+**A biosignature is a claim, not a fact.** Nothing in the game asserts that a
+world is inhabited on the generator's authority — only on the strength of
+readings you actually took. A world you never looked at comes back UNSURVEYED
+however much is living on it; one line of remote evidence is AMBIGUOUS; two or
+more is INDICATED; and only seeing, sampling or calling it on the ground makes
+it CONFIRMED. The field catalogue records that standing rather than the truth,
+which is what makes a return visit worth making.
 
 There is no goal and no ending. Credits buy refits; refits either widen the
 envelope you can survive or widen the set of things you can measure. Nothing in

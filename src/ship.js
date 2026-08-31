@@ -7,7 +7,14 @@
 // the planet, not from changing how the ship responds to input.
 
 import { clamp, approach, wrap, sig, TAU } from './util.js';
-import { stat } from './upgrades.js';
+// The floor of the exosphere band, as a fraction of the ceiling. Kept here so
+// the spawn and the altimeter cannot drift apart.
+const BANDS_EXO_FLOOR = 0.78;
+// How far down a walker will place a foot without leaving the ground, in metres
+// at one g. Scaled by local gravity, this is what separates "walking over
+// broken ground" from "bouncing over it".
+const STEP_DOWN = 0.5;
+import { stat, UPGRADES } from './upgrades.js';
 
 const R_GAS = 8.314462;
 const BALLISTIC = 0.0026;   // Cd·A/m for the lander, m²/kg
@@ -37,6 +44,28 @@ export class Flight {
   }
 
   densityAt(alt) { return this.rho0 * Math.exp(-Math.max(alt, 0) / this.H); }
+
+  // How readily this air will hold a condensation trail: there has to be enough
+  // of it to carry one, and something in it near enough to condensing to freeze
+  // onto the plume. A vacuum world leaves no wake, and neither does a hot dry
+  // one — the trail is a reading in its own right, not decoration.
+  contrail(alt) {
+    const rho = this.densityAt(alt);
+    if (rho < 0.008) return 0;
+    // Density alone lets a very cold, very thin atmosphere qualify, and a wake
+    // over a world whose panel reads 0.00 bar reads as a bug however defensible
+    // the arithmetic is. The pressure the player can see has to agree.
+    if (this.pressureAt(alt) < 0.012) return 0;
+    const g = this.p.atmo.gases;
+    // Local temperature, falling with height on the same profile the hazards use.
+    const T = this.p.climate.tSurf * Math.exp(-Math.max(alt, 0) / (this.H * 3.2)) + 3;
+    // Each condensable is counted only where it is actually near condensing.
+    const near = (frac, tCond) => (frac || 0) * clamp((tCond * 1.5 - T) / (tCond * 0.9), 0, 1);
+    const condensable = near(g.H2O, 373) + near(g.CO2, 195) + near(g.CH4, 112) +
+                        near(g.NH3, 240) + near(g.SO2, 263);
+    if (condensable < 0.005) return 0;
+    return clamp(Math.sqrt(condensable) * clamp(rho * 6, 0, 1.2), 0, 1);
+  }
   pressureAt(alt) { return this.p.atmo.pressure * Math.exp(-Math.max(alt, 0) / this.H); }
 
   windAt(alt, time) {
@@ -58,7 +87,12 @@ export class Lander {
     // The training descent is not the place to learn that lesson, so it enters
     // over the kindest ground on the world and with no sideways rate to fight.
     const training = !!flight.p.synthetic;
-    this.x = training ? t.kindestGround() : t.width * Math.random();
+    // A survey opens in the exosphere, always. Arriving over a high plateau used
+    // to put the ship two thirds of the way down the column before anyone had
+    // touched a control, because the bands are fractions of a global ceiling and
+    // a mountain eats into that. Entry is therefore over ground low enough that
+    // the top band is genuinely the top band.
+    this.x = training ? t.kindestGround() : t.entryX(BANDS_EXO_FLOOR);
     this.y = t.ceiling;
     this.vx = training ? 0 : (Math.random() - 0.5) * 8;
     this.vy = -14;
@@ -82,6 +116,7 @@ export class Lander {
     this.localP = 0;
     this.touchdownSpeed = 0;
     this.trail = [];
+    this.contrail = [];
   }
 
   get altitude() { return this.y - this.f.t.heightAt(this.x); }
@@ -407,6 +442,41 @@ export class Lander {
     }
     if (this.exhaust.length > 260) this.exhaust.splice(0, this.exhaust.length - 260);
 
+    // Condensation trail. A plume only leaves a visible wake where there is air
+    // to carry it and something in that air willing to condense onto the
+    // particles — so this appears on a thick, condensable atmosphere and not at
+    // all on a bare rock under vacuum, which is the honest answer either way.
+    const cond = f.contrail(this.altitude);
+    if (cond > 0.02 && this.throttle > 0.12 && this.fuel > 0 && !this.landed) {
+      this._condClock = (this._condClock || 0) + dt;
+      const every = 0.035 / Math.max(this.throttle, 0.2);
+      while (this._condClock > every) {
+        this._condClock -= every;
+        const bell = LANDER.legH * 0.55;
+        this.contrail.push({
+          x: this.x - Math.sin(this.angle) * -bell,
+          y: this.y + Math.cos(this.angle) * bell,
+          // Metres, and generous ones: a condensation trail is a cloud, tens to
+          // hundreds of metres across. Sized like exhaust particles it was
+          // invisible at every altitude you would actually see one from.
+          r: 7 + Math.random() * 9,
+          a: cond * (0.5 + this.throttle * 0.5),
+          age: 0, life: 7 + cond * 9 + Math.random() * 3,
+        });
+      }
+    }
+    const wind = f.windAt(this.altitude, this.time);
+    for (let i = this.contrail.length - 1; i >= 0; i--) {
+      const c = this.contrail[i];
+      c.age += dt;
+      if (c.age > c.life) { this.contrail.splice(i, 1); continue; }
+      // It spreads and drifts downwind, which is what makes it read as weather
+      // rather than as a line drawn behind the ship.
+      c.r += dt * (14 + c.r * 0.55);
+      c.x += wind * dt * 0.35;
+    }
+    if (this.contrail.length > 220) this.contrail.splice(0, this.contrail.length - 220);
+
     this.trail.push({ x: this.x, y: this.y });
     if (this.trail.length > 90) this.trail.shift();
   }
@@ -433,6 +503,21 @@ export class Explorer {
     this.jetFuel = 1;          // 0..1, refills on the ground
     this.umbilical = stat(flight.ship, 'umbilical');
     this.maxGrade = stat(flight.ship, 'climb');
+    // Pack thrust, as a net fraction of local gravity. Negative means the pack
+    // cannot hold you up at all — held down it slows a fall instead, which is
+    // what an unfitted suit gets you.
+    this.packNet = stat(flight.ship, 'pack');
+    const packTier = Math.max(0, UPGRADES.pack.levels.indexOf(this.packNet));
+    // Charge, and how fast holding it spends the charge. Both improve with the
+    // pack, so an unfitted one is a few seconds of assistance and no more.
+    this.packBurn = [0.85, 0.62, 0.46, 0.34][packTier] ?? 0.85;
+    this.packKick = [0.55, 0.85, 1.15, 1.5][packTier] ?? 0.55;
+    // Height governor. Net thrust held for a few seconds integrates without
+    // limit, which turned the top-tier pack into an aircraft — a hundred and
+    // ninety metres up on one charge. A survey pack is for getting over broken
+    // ground, so it stops pushing above a set height and lets you back down.
+    // This is also what the tiers are really buying: reach, not endurance.
+    this.packCeiling = [5, 11, 19, 30][packTier] ?? 5;
     this.damage = 0;              // suit wear from falls, 0..1.4
     this.grade = 0;
     this.warnings = [];
@@ -471,6 +556,10 @@ export class Explorer {
     const g = f.g;
     this.blink += dt;
 
+    // Whether the feet were down before anything this frame does. A jump clears
+    // onGround immediately, so this has to be read first.
+    const wasWalking = this.onGround;
+
     const walkSpeed = this.walkSpeed();
     const ax = input.axis();
     if (ax) this.face = ax;
@@ -480,11 +569,13 @@ export class Explorer {
 
     this.coyote = this.onGround ? 0.11 : this.coyote - dt;
     if (input.hit('thrust') && this.coyote > 0 && this.jetFuel > 0.2) {
-      // A kick off the legs, then the suit pack does the rest.
-      const target = clamp(1.6 * Math.pow(9.8 / g, 0.35), 0.7, 6);
-      this.vy = Math.sqrt(2 * g * target * 0.4);
+      // A kick off the legs, then the pack does what it can. Height falls out
+      // of the local gravity and what is fitted, and is deliberately modest
+      // unfitted: a step over a boulder, not a way to skip the terrain.
+      const target = clamp(1.15 * Math.pow(9.8 / g, 0.32), 0.5, 3.4) * this.packKick;
+      this.vy = Math.sqrt(2 * g * target);
       this.jetting = 0.28;
-      this.jetFuel = Math.max(0, this.jetFuel - 0.18);
+      this.jetFuel = Math.max(0, this.jetFuel - 0.22);
       this.onGround = false; this.coyote = 0;
       game?.onJump?.(this);
     }
@@ -492,15 +583,25 @@ export class Explorer {
     // it. That is what makes broken ground crossable rather than merely survivable.
     const sustaining = !this.onGround && input.held('thrust') && this.jetFuel > 0;
     if (sustaining) {
-      this.jetting = Math.max(this.jetting, 0.12);
-      this.jetFuel = Math.max(0, this.jetFuel - dt * 0.42);
-      this.vy += g * 1.35 * dt;
-      this.thrustingLow = this.y - f.t.surfaceAt(this.x) < 14;
+      const height = this.y - f.t.surfaceAt(this.x);
+      // Authority tails off as the governor height is approached rather than
+      // cutting out at it, so the pack settles at its ceiling instead of
+      // stuttering against it.
+      const authority = clamp(1 - (height - this.packCeiling * 0.6) /
+                                  (this.packCeiling * 0.4), 0, 1);
+      this.jetting = Math.max(this.jetting, 0.12 * (0.4 + authority * 0.6));
+      this.jetFuel = Math.max(0, this.jetFuel - dt * this.packBurn);
+      // Gravity is subtracted below for everything airborne, so this adds the
+      // pack's own thrust: (1 + net) * g upward against 1 g down.
+      this.vy += g * (1 + this.packNet * authority) * dt * authority;
+      this.packHeld = true;
+      this.thrustingLow = height < 14;
     } else {
+      this.packHeld = false;
       this.thrustingLow = false;
     }
     this.jetting = Math.max(0, this.jetting - dt);
-    this.jetFuel = Math.min(1, this.jetFuel + dt * (this.onGround ? 0.55 : 0.05));
+    this.jetFuel = Math.min(1, this.jetFuel + dt * (this.onGround ? 0.42 : 0.03));
     if (!this.onGround) this.vy -= g * dt;
 
     // Ground steeper than the rig can take turns you back, and everything short
@@ -526,6 +627,31 @@ export class Explorer {
     this.y += this.vy * dt;
 
     const ground = f.t.surfaceAt(this.x);
+
+    // Ground stick. Walking over a crest or down a slope used to leave the feet
+    // behind — the ground fell away, the walker did not, and every bump became
+    // a small involuntary hop. Under decent gravity you simply do not launch
+    // yourself off a rise at walking pace, so the feet are pulled back down to
+    // ground that is still within reach.
+    //
+    // Contact is kept while the legs can follow the ground down, and lost when
+    // they cannot. A leg extends under gravity at roughly sqrt(g * leg), so the
+    // limit falls with gravity all by itself: at a full g you track a slope at
+    // walking pace without leaving the deck, and at a sixth of one the ground
+    // drops away faster than you can put a foot on it and you float — which is
+    // what low gravity is supposed to feel like, and comes out of the physics
+    // rather than out of a fudge factor.
+    // The distance is a step down, not a per-frame tracking speed: a walker
+    // under decent gravity puts a foot onto ground half a metre below without
+    // ever being airborne, and it is the drops well under that — boulder edges,
+    // ripples, the lip of a bench — that were producing the constant patter of
+    // small involuntary hops. Anything deeper is a real ledge and is still a
+    // real fall.
+    const stepDown = STEP_DOWN * clamp(g / 9.80665, 0.12, 1.25);
+    if (wasWalking && this.vy <= 0 && this.y > ground && this.y - ground <= stepDown) {
+      this.y = ground; this.vy = 0; this.onGround = true; this.coyote = 0.11;
+    }
+
     if (this.y <= ground) {
       // Landing hard hurts the suit, and a damaged suit leaks life support for
       // the rest of the walk. Enough of it and you are going home.

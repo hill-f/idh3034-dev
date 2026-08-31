@@ -798,7 +798,10 @@ function describe(p) {
   else if (p.hydro.frozen) bits.push('a world sealed under ice');
   else if (p.atmo.pressure < 1e-5) bits.push('a bare rock under vacuum');
   else bits.push('a dry world');
-  if (p.bio.present && p.bio.tier !== 'DEEP SUBSURFACE') bits.push('and it is inhabited');
-  else if (p.bio.habitability > 0.55) bits.push('habitable, apparently sterile');
+  // No life claim here. This string is written at generation time, when nobody
+  // has been to the world yet, and it used to assert "and it is inhabited" from
+  // the generator's own knowledge — then sit next to a debrief line correctly
+  // saying nothing had been confirmed. What is known about life is a property of
+  // the survey, not of the planet, and lives in lifeStanding().
   return bits.join(', ');
 }

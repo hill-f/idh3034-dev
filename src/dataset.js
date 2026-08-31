@@ -431,6 +431,49 @@ export function buildCatalogue(p) {
 
 /* -------------------------------------------------------------- survey --- */
 
+// What the survey has actually established about life here, as opposed to what
+// the generator knows. These are not the same thing and must never be printed
+// as though they were: the whole design rests on a biosignature being a claim
+// with a confidence attached, not a fact the game hands you.
+//
+// Everything below is derived from readings the player took. A world can be
+// teeming and come back UNKNOWN because nobody looked.
+export function lifeStanding(planet, survey) {
+  const bio = planet.bio;
+  const has = (id) => survey.has(id);
+
+  // Seen, sampled or called in person. Nothing else counts as confirmation.
+  const species = bio.forms.filter((f, i) => has(`species_${i}`));
+  const inPerson = has('lifeCall') || has('lifeSample') || has('pigment') ||
+                   has('biomass') || species.length > 0;
+
+  // Remote indications, each of which is suggestive and none of which is proof.
+  const indications = ['diseq', 'ozone', 'redEdge', 'bioCoverage', 'gas_O2', 'gas_CH4']
+    .filter(has);
+  const ruledOut = has('falsePos') && bio.falsePositive;
+
+  if (inPerson) {
+    return {
+      level: bio.present ? 'CONFIRMED' : 'REFUTED',
+      species: species.length,
+      // The confidence figure is only ours to quote once the call has been made.
+      confidence: has('lifeCall') ? bio.confidence : null,
+      tier: bio.present ? bio.tier : null,
+      falsePositive: ruledOut ? bio.falsePositive : null,
+    };
+  }
+  if (indications.length >= 2) {
+    return { level: 'INDICATED', indications: indications.length, species: 0,
+             confidence: null, tier: null, falsePositive: ruledOut ? bio.falsePositive : null };
+  }
+  if (indications.length === 1) {
+    return { level: 'AMBIGUOUS', indications: 1, species: 0,
+             confidence: null, tier: null, falsePositive: ruledOut ? bio.falsePositive : null };
+  }
+  return { level: 'UNSURVEYED', indications: 0, species: 0,
+           confidence: null, tier: null, falsePositive: null };
+}
+
 export class Survey {
   constructor(planet, catalogue) {
     this.planet = planet;

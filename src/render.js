@@ -122,6 +122,10 @@ export class Renderer {
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.cam = { x: 0, y: 0, z: 1, tx: 0, ty: 0, tz: 1 };
     this.shake = 0;
+    this.intro = 0;
+    this.introFor = 1;
+    this.introEase = 1;
+    this.surveyView = false;
     this.resize();
     window.addEventListener('resize', () => this.resize());
     // A window listener alone is not enough: the canvas box can settle after
@@ -240,6 +244,16 @@ export class Renderer {
   }
 
   /* ------------------------------------------------------------ camera --- */
+  // Snap the camera onto the ship and start the pull-back.
+  beginIntro(target, terrain, seconds = 4.5) {
+    this.intro = this.introFor = seconds;
+    this.introEase = 0;
+    this.worldW = terrain.width;
+    this.cam.x = this.cam.tx = target.x;
+    this.cam.y = this.cam.ty = target.y;
+    this.cam.z = this.cam.tz = clamp(this.h * 0.30 / LANDER_HEIGHT, 4, 22);
+  }
+
   follow(target, terrain, dt, mode) {
     this.worldW = terrain.width;
     const alt = target.y - terrain.heightAt(target.x);
@@ -250,17 +264,35 @@ export class Renderer {
     // Never show more than one circumference: past that the cylindrical world
     // folds back onto itself and the terrain draws over its own far side.
     const zFloor = Math.max(0.02, this.w / (terrain.width * 0.98));
-    const zTarget = mode === 'eva'
-      ? clamp(24 - alt * 0.5, 15, 26)
+    let zTarget = mode === 'eva'
+      ? clamp(24 - alt * 0.5, 15, 26) * (this.surveyView ? 0.42 : 1)
       : clamp(this.h * 0.42 / (alt + 55), zFloor, 9);
     const lead = mode === 'eva' ? 0.5 : 0.8;
+
+    // Arrival. For the first few seconds of a survey the camera is tight on the
+    // ship and the world is nowhere to be seen, then it pulls back to the scale
+    // the altitude asks for. Entry should feel like being dropped into somewhere
+    // enormous, and you cannot feel that if the whole hemisphere is already on
+    // screen before the engine has been touched.
+    if (this.intro > 0) {
+      this.intro = Math.max(0, this.intro - dt);
+      const k = 1 - this.intro / this.introFor;            // 0 at the start, 1 at the end
+      const eased = k * k * (3 - 2 * k);
+      zTarget = lerp(clamp(this.h * 0.30 / LANDER_HEIGHT, 4, 22), zTarget, eased);
+      this.introEase = eased;
+    } else {
+      this.introEase = 1;
+    }
     this.cam.tx = target.x + (target.vx || 0) * lead;
 
     // Place the camera so the ground lands at a fixed height on screen whatever
     // the scale ended up being — which keeps the horizon framed even when the
     // zoom hit the floor above.
+    // While the intro is running the ship sits in the middle of the frame with
+    // nothing under it; the usual ground-framing offset fades in as the camera
+    // pulls back.
     const drop = mode === 'eva' ? -6
-      : clamp(alt - 0.30 * this.h / zTarget, 0, alt * 0.55);
+      : clamp(alt - 0.30 * this.h / zTarget, 0, alt * 0.55) * (this.introEase ?? 1);
     this.cam.ty = target.y + (target.vy || 0) * lead * 0.5 - drop;
     this.cam.tz = zTarget;
     this.altFrac = clamp(alt / Math.max(terrain.ceiling, 1), 0, 1);
@@ -271,8 +303,12 @@ export class Renderer {
     this.cam.z = lerp(this.cam.z, this.cam.tz, 1 - Math.exp(-4.5 * dt));
 
     // Keep the horizon in frame rather than letting the camera bury itself.
-    const minY = terrain.heightAt(this.cam.x) - this.h * 0.24 / this.cam.z;
-    if (this.cam.y < minY) this.cam.y = minY;
+    // Suspended during the intro, where keeping the ground out of frame is the
+    // entire point.
+    if (this.intro <= 0) {
+      const minY = terrain.heightAt(this.cam.x) - this.h * 0.24 / this.cam.z;
+      if (this.cam.y < minY) this.cam.y = minY;
+    }
 
     this.shake = Math.max(0, this.shake - dt * 2.6);
     const s = this.shake * this.shake * 9;
@@ -981,6 +1017,28 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
 
+    // Condensation trail: soft, spreading, drawn behind everything the ship
+    // itself is made of. Only ever present where the air can hold one.
+    if (l.contrail && l.contrail.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = display.flat ? 'source-over' : 'lighter';
+      for (const c of l.contrail) {
+        const k = c.age / c.life;
+        const a = c.a * (1 - k) * (1 - k) * 0.5;
+        if (a < 0.012) continue;
+        const r = c.r * M;
+        if (r < 0.35) continue;
+        const px = this.sx(c.x), py = this.sy(c.y);
+        if (px < -r - 40 || px > this.w + r + 40 || py < -r - 40 || py > this.h + r + 40) continue;
+        ctx.fillStyle = `rgba(214,246,255,${a.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.min(r, this.w * 0.4), 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
     // Descent trail.
     if (l.trail.length > 3 && M < 1.0) {
       ctx.globalAlpha = 0.22;
@@ -1158,6 +1216,21 @@ export class Renderer {
     ctx.restore();
   }
 
+  // A world-space grid whose spacing only ever doubles or halves from a fixed
+  // base. That matters more than it looks: spacing the texture as a fraction of
+  // the visible width re-derived the grid every frame, so as the zoom eased the
+  // features slid sideways and the ground appeared to be moving under a
+  // stationary player. Doubling from a fixed base keeps every coarser level a
+  // subset of the finer one, so features thin out rather than crawl.
+  worldGrid(base, wantPix) {
+    const z = this.cam.z || 1;
+    let g = base;
+    let guard = 0;
+    while (g * z < wantPix && guard++ < 40) g *= 2;
+    while (g * z > wantPix * 2 && g > base && guard++ < 80) g /= 2;
+    return g;
+  }
+
   // Interior texture for the crust, chosen by what the crust is. Each pattern is
   // one path: the ground is the largest shape on screen and anything per-pixel
   // here costs more than everything else in the frame put together.
@@ -1217,9 +1290,11 @@ export class Renderer {
       case 'ice': {
         ctx.globalAlpha = 0.34 * fade;
         ctx.strokeStyle = hsl(H, S, lift(0.60));
-        const gap = Math.max((x1 - x0) / 40, 8);
+        const gap = this.worldGrid(4, 34);
         for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
-          const f = hash01(Math.round(x / gap));
+          // Hashed on the world position at a fixed resolution, so a given patch
+          // of ground keeps its own crevasse whatever the scale is.
+          const f = hash01(Math.round(x / 4));
           if (f > 0.72) continue;
           const top = terrain.heightAt(x);
           const px = this.sx(x), py = this.sy(top);
@@ -1232,9 +1307,9 @@ export class Renderer {
       case 'basalt': {
         ctx.globalAlpha = 0.30 * fade;
         ctx.strokeStyle = hsl(H, S, lift(0.44));
-        const gap = Math.max((x1 - x0) / 55, 6);
+        const gap = this.worldGrid(3, 24);
         for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
-          const f = hash01(Math.round(x / gap) ^ 0x5f);
+          const f = hash01(Math.round(x / 3) ^ 0x5f);
           const px = this.sx(x), py = this.sy(terrain.heightAt(x));
           for (let k = 0; k < 3; k++) {
             const y = py + (10 + k * 34 + f * 12) * this.px;
@@ -1248,9 +1323,9 @@ export class Renderer {
         ctx.globalAlpha = 0.60 * fade;
         ctx.strokeStyle = `hsla(24,88%,58%,1)`;
         ctx.lineWidth = 1.4 * this.px;
-        const gap = Math.max((x1 - x0) / 30, 10);
+        const gap = this.worldGrid(6, 44);
         for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
-          const f = hash01(Math.round(x / gap) ^ 0xa3);
+          const f = hash01(Math.round(x / 6) ^ 0xa3);
           if (f > 0.6) continue;
           const px = this.sx(x), py = this.sy(terrain.heightAt(x));
           ctx.moveTo(px, py + 6 * this.px);
@@ -1262,7 +1337,7 @@ export class Renderer {
       case 'salt': {
         ctx.globalAlpha = 0.28 * fade;
         ctx.strokeStyle = hsl(H, S, lift(0.58));
-        const gap = Math.max((x1 - x0) / 26, 14);
+        const gap = this.worldGrid(8, 56);
         for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
           const px = this.sx(x), py = this.sy(terrain.heightAt(x));
           const w = gap * z * 0.5;
@@ -1277,9 +1352,9 @@ export class Renderer {
       case 'stipple': {
         ctx.globalAlpha = 0.34 * fade;
         ctx.strokeStyle = hsl(H, S, lift(0.34));
-        const gap = Math.max((x1 - x0) / 70, 5);
+        const gap = this.worldGrid(2.5, 18);
         for (let x = Math.ceil(x0 / gap) * gap; x <= x1; x += gap) {
-          const i = Math.round(x / gap);
+          const i = Math.round(x / 2.5);
           const px = this.sx(x), py = this.sy(terrain.heightAt(x));
           for (let k = 0; k < 4; k++) {
             const f = hash01(i * 7 + k);
@@ -1295,9 +1370,15 @@ export class Renderer {
       default: {
         ctx.globalAlpha = 0.22 * fade;
         ctx.strokeStyle = hsl(H, S * 0.8, lift(0.40));
-        const spacing = 30 * this.px;
-        const off = wrap(-this.cam.x * z, spacing);
-        for (let px = off - this.h; px < this.w + this.h; px += spacing) {
+        // Anchored to world positions rather than to a screen offset. The old
+        // offset was `-cam.x * z`, which slides the whole hatch sideways on any
+        // change of z — and z is always easing toward its target, so the ground
+        // crept even when the player was standing perfectly still.
+        const gap = this.worldGrid(8, 30);
+        const wx0 = this.cam.x - (this.w / 2 + this.h) / z;
+        const wx1 = this.cam.x + (this.w / 2 + this.h) / z;
+        for (let wx = Math.ceil(wx0 / gap) * gap; wx <= wx1; wx += gap) {
+          const px = this.sx(wx);
           ctx.moveTo(px, this.h + 40);
           ctx.lineTo(px + this.h + 40, -40);
         }

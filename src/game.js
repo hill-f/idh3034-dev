@@ -3,7 +3,7 @@
 import { generatePlanet } from './planet.js';
 import { trainingPlanet, Tutorial } from './tutorial.js';
 import { generateTerrain } from './terrain.js';
-import { buildCatalogue, Survey, BANDS, BAND_LABEL, INSTRUMENTS } from './dataset.js';
+import { buildCatalogue, Survey, lifeStanding, BANDS, BAND_LABEL, INSTRUMENTS } from './dataset.js';
 import { Flight, Lander, Explorer } from './ship.js';
 import { UPGRADES, makeShip, migrateShip, stat, costOf, canRead } from './upgrades.js';
 import { Renderer, INK, WARN } from './render.js';
@@ -73,7 +73,10 @@ export class Game {
     this.paused = false;
     this.ascending = false;
     this.formIndex = new Map(planet.bio.forms.map((f, i) => [f, i]));
-    this.r.cam.x = this.lander.x;
+    // Arrive tight on the ship, then pull back. The training world gets the
+    // same treatment: the first thing anyone sees of this game should be the
+    // lander, not a map.
+    this.r.beginIntro(this.lander, terrain, 4.5);
     if (terrain.deck) {
       setTimeout(() => this.state === 'flight' &&
         this.hud.say('NO SURFACE ON THIS WORLD — SKY DATA ONLY, AND DO NOT GO DEEP', 5.5), 1400);
@@ -201,6 +204,16 @@ export class Game {
       }
     }
 
+    // Hold to stand still and look: the camera pulls back far enough to plan a
+    // route. It shows less, not more — at that scale the props, the sites and
+    // the wildlife are below the sampling rate, exactly as they are from the
+    // air, so it buys reach at the cost of detail rather than being free.
+    this.r.surveyView = inp.held('survey');
+    if (this.r.surveyView && !this._saidSurvey) {
+      this._saidSurvey = true;
+      this.hud.say('SURVEY VIEW — DETAIL SUPPRESSED', 2.2);
+    }
+
     this.brightnessKeys();
     if (inp.hit('back')) this.showFlightMenu();
     const d = ex.homeDist;
@@ -217,7 +230,8 @@ export class Game {
     this.hud.warnings(ex.warnings);
     this.hud.hints(d < 11
       ? '<kbd>F</kbd> BOARD LANDER · SUIT RECHARGING FROM SHIP'
-      : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP, HOLD TO FLY · <kbd>E</kbd> SURVEY · <kbd>ESC</kbd> MENU');
+      : '<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> JUMP, HOLD TO FLY · <kbd>E</kbd> SURVEY · ' +
+        '<kbd>V</kbd> LOOK AHEAD · <kbd>ESC</kbd> MENU');
   }
 
   // Music rises with altitude and gives way to whatever the planet itself
@@ -470,6 +484,7 @@ export class Game {
   }
 
   endEva(forced = false) {
+    this.r.surveyView = false;
     this.explorer = null;
     this.setState('flight');
     this.hud.hideEva();
@@ -597,7 +612,9 @@ export class Game {
       collected: s.count,
       total: s.total,
       impact: Math.round(this.impact),
-      life: this.planet.bio.present && this.planet.bio.tier !== 'DEEP SUBSURFACE',
+      // What this survey established, not what is true. A world logged as
+      // INDICATED is an invitation to go back, which is the point of the log.
+      life: lifeStanding(this.planet, s).level,
       anomaly: this.planet.anomaly?.label || null,
       summary: this.planet.summary,
     };
@@ -684,6 +701,9 @@ export class Game {
   drawAltimeter() {
     if (this.state !== 'flight' || this.lander.landed) return;
     const r = this.r, t = this.terrain, l = this.lander;
+    // The arrival is meant to be the ship and nothing else; the scale fades in
+    // with the camera rather than being there before the world is.
+    if (r.intro > 0 && r.introEase < 0.35) return;
     // Clear of the left-hand instrument column at any width.
     const x = Math.max(r.w * 0.32, 250);
     const top = r.h * 0.14, bot = r.h * 0.82;
@@ -1234,7 +1254,7 @@ export class Game {
         <td>${c.sector}</td>
         <td class="n">${c.collected}/${c.total}</td>
         <td class="n">${c.impact}%</td>
-        <td>${c.life ? 'INHABITED' : ''}${c.anomaly ? (c.life ? ' · ' : '') + c.anomaly : ''}</td>
+        <td>${[lifeCell(c.life), c.anomaly].filter(Boolean).join(' · ')}</td>
         <td><button class="btn ghost" style="padding:.15em .7em;font-size:8px" data-seed="${c.seed}">RETURN</button></td>
       </tr>`).join('') : '<tr><td colspan="8">No worlds logged.</td></tr>';
     this.open(`
@@ -1253,6 +1273,48 @@ export class Game {
 }
 
 /* ------------------------------------------------------------ narration -- */
+// Catalogue rows written before the log recorded a standing hold a boolean.
+// An old `true` only ever meant the generator said so, which is precisely the
+// claim that turned out to be unsupportable, so it reads as INDICATED.
+function lifeCell(life) {
+  if (life === true) return 'INDICATED';
+  if (!life || life === 'UNSURVEYED') return '';
+  return { CONFIRMED: 'INHABITED', REFUTED: 'STERILE',
+           INDICATED: 'INDICATED', AMBIGUOUS: 'AMBIGUOUS' }[life] || '';
+}
+
+// The one place the debrief is allowed to talk about life, phrased from what
+// was actually established rather than from what the generator knows. Getting
+// this wrong is worse than saying nothing: a note that asserts a world is
+// inhabited and then admits nothing was confirmed is not a field report.
+function lifeSentence(p, s) {
+  const st = lifeStanding(p, s);
+  const caveat = st.falsePositive
+    ? ` The ${st.falsePositive.toLowerCase()} was ruled out first.`
+    : '';
+  switch (st.level) {
+    case 'CONFIRMED': {
+      const what = st.species === 1 ? 'One species logged in person'
+        : st.species > 1 ? `${st.species} species logged in person`
+        : 'Confirmed on the ground';
+      const conf = st.confidence !== null
+        ? ` Biosignature confidence ${(st.confidence * 100).toFixed(0)}%.` : '';
+      return `${what} — ${String(st.tier || '').toLowerCase()}, and left where it was.${conf}${caveat}`;
+    }
+    case 'REFUTED':
+      return 'Went down and looked. Nothing living recovered, and habitable is not the same as ' +
+             `inhabited.${caveat}`;
+    case 'INDICATED':
+      return 'The chemistry argues for a biosphere on ' + st.indications +
+             ' independent counts, and none of that is the same as having seen anything.' + caveat;
+    case 'AMBIGUOUS':
+      return 'One line of evidence points at life here. One line of evidence is not a detection.' + caveat;
+    default:
+      return p.bio.habitability > 0.55
+        ? 'Habitable, as far as anyone can measure habitable. Whether anything lives here is still an open question — nobody took the readings that would settle it.'
+        : 'Nothing was established about life here either way.';
+  }
+}
 // A short field note in the voice of someone who does this for a living.
 function fieldNote(p, s) {
   const bits = [];
@@ -1284,13 +1346,8 @@ function fieldNote(p, s) {
   if (p.hydro.vents && s.has('vents')) {
     bits.push('Vents on the floor of that ocean are pouring out chemical energy that owes nothing at all to the star.');
   }
-  if (p.bio.present && p.bio.tier !== 'DEEP SUBSURFACE') {
-    bits.push(s.has('lifeCall')
-      ? `It is inhabited — ${p.bio.tier.toLowerCase()}, confirmed on the ground, and left where it was.`
-      : 'Something in the chemistry insists on life, but nothing was confirmed in person this time.');
-  } else if (p.bio.habitability > 0.55) {
-    bits.push('Habitable, as far as anyone can measure habitable, and as far as I can tell entirely empty. That is not a failure. That is a result.');
-  }
+  // One statement about life, and it says only what the survey established.
+  bits.push(lifeSentence(p, s));
   if (p.anomaly && s.has('anomaly')) bits.push(p.anomaly.desc);
   return bits.join(' ');
 }
