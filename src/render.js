@@ -244,14 +244,17 @@ export class Renderer {
   }
 
   /* ------------------------------------------------------------ camera --- */
-  // Snap the camera onto the ship and start the pull-back.
+  // Start the arrival. Deliberately does not compute a camera here: this runs
+  // while the menu overlay is still up and the canvas has not been laid out for
+  // the scene yet, so `this.h` was 147 px rather than 754 and the entry zoom
+  // came out five times too small — then climbed toward the real value over the
+  // first second, which is the opposite of a pull-back. The first follow() of
+  // the intro snaps instead, by which time the canvas is real.
   beginIntro(target, terrain, seconds = 4.5) {
     this.intro = this.introFor = seconds;
     this.introEase = 0;
+    this.introSnap = true;
     this.worldW = terrain.width;
-    this.cam.x = this.cam.tx = target.x;
-    this.cam.y = this.cam.ty = target.y;
-    this.cam.z = this.cam.tz = clamp(this.h * 0.30 / LANDER_HEIGHT, 4, 22);
   }
 
   follow(target, terrain, dt, mode) {
@@ -267,7 +270,7 @@ export class Renderer {
     let zTarget = mode === 'eva'
       ? clamp(24 - alt * 0.5, 15, 26) * (this.surveyView ? 0.42 : 1)
       : clamp(this.h * 0.42 / (alt + 55), zFloor, 9);
-    const lead = mode === 'eva' ? 0.5 : 0.8;
+    let lead = mode === 'eva' ? 0.5 : 0.8;
 
     // Arrival. For the first few seconds of a survey the camera is tight on the
     // ship and the world is nowhere to be seen, then it pulls back to the scale
@@ -280,6 +283,12 @@ export class Renderer {
       const eased = k * k * (3 - 2 * k);
       zTarget = lerp(clamp(this.h * 0.30 / LANDER_HEIGHT, 4, 22), zTarget, eased);
       this.introEase = eased;
+      // The lead is what lost the ship. Entry is a fall, and by the time it is
+      // doing 45 m/s the lead puts the camera eighteen metres below it — which
+      // at entry zoom is most of a screen, so the lander sails off the top of
+      // the frame in the first second. During the arrival the camera is simply
+      // on the ship, and the lead fades in as the pull-back finishes.
+      lead *= eased;
     } else {
       this.introEase = 1;
     }
@@ -291,16 +300,43 @@ export class Renderer {
     // While the intro is running the ship sits in the middle of the frame with
     // nothing under it; the usual ground-framing offset fades in as the camera
     // pulls back.
-    const drop = mode === 'eva' ? -6
+    // Hard rule, not only for the arrival: the camera never sits further from
+    // the ship than a third of a screen. The ground-framing offset is computed
+    // in metres and the entry zoom is very high, so an offset that is sensible
+    // at one pixel per hundred metres puts the ship thousands of pixels off the
+    // top of the frame at entry scale. Clamping it in screen terms costs
+    // nothing when zoomed out — where a third of a screen is kilometres — and
+    // is what keeps the ship on screen when zoomed in.
+    const dropRaw = mode === 'eva' ? -6
       : clamp(alt - 0.30 * this.h / zTarget, 0, alt * 0.55) * (this.introEase ?? 1);
-    this.cam.ty = target.y + (target.vy || 0) * lead * 0.5 - drop;
+    // Clamp the whole vertical offset, lead included — clamping only the
+    // ground-framing part left the velocity lead free to add to it, and at
+    // entry zoom the two together still walked the ship up to the top edge.
+    const belowShip = dropRaw - (target.vy || 0) * lead * 0.5;
+    // Held tight for the whole arrival rather than opened up gradually: easing
+    // the allowance in tracked the zoom, and the zoom falls off a cliff in the
+    // last second of the intro, so the ship rode up the frame exactly when it
+    // was supposed to be the subject. The handoff to ground framing then
+    // happens once, on the normal camera easing, and reads as the camera
+    // settling rather than as the ship getting away.
+    const cap = (this.intro > 0 ? 0.09 : 0.26) * this.h / zTarget;
+    this.cam.ty = target.y - clamp(belowShip, -cap, cap);
     this.cam.tz = zTarget;
     this.altFrac = clamp(alt / Math.max(terrain.ceiling, 1), 0, 1);
 
-    const k = 1 - Math.exp(-7 * dt);
+    // The first frame of an arrival places the camera outright; easing into
+    // position from wherever the last world left it is not an arrival.
+    if (this.introSnap) {
+      this.introSnap = false;
+      this.cam.x = this.cam.tx; this.cam.y = this.cam.ty; this.cam.z = this.cam.tz;
+    }
+
+    // Tracking is stiffer during the arrival: at entry zoom the usual easing
+    // lags far enough behind an accelerating fall to lose the ship on its own.
+    const k = 1 - Math.exp(-(this.intro > 0 ? 22 : 7) * dt);
     this.cam.x = wrap(this.cam.x + wrapDelta(this.cam.x, this.cam.tx, terrain.width) * k, terrain.width);
     this.cam.y = lerp(this.cam.y, this.cam.ty, k);
-    this.cam.z = lerp(this.cam.z, this.cam.tz, 1 - Math.exp(-4.5 * dt));
+    this.cam.z = lerp(this.cam.z, this.cam.tz, 1 - Math.exp(-(this.intro > 0 ? 9 : 4.5) * dt));
 
     // Keep the horizon in frame rather than letting the camera bury itself.
     // Suspended during the intro, where keeping the ground out of frame is the
@@ -1021,18 +1057,25 @@ export class Renderer {
     // itself is made of. Only ever present where the air can hold one.
     if (l.contrail && l.contrail.length) {
       ctx.save();
-      ctx.globalCompositeOperation = display.flat ? 'source-over' : 'lighter';
+      // Deliberately not additive: overlapping puffs used to stack into a solid
+      // white ball. Plain alpha lets a dense trail read as dense rather than as
+      // a light source.
+      ctx.globalCompositeOperation = 'source-over';
       for (const c of l.contrail) {
         const k = c.age / c.life;
-        const a = c.a * (1 - k) * (1 - k) * 0.5;
-        if (a < 0.012) continue;
+        // Fades in over the first fifth of its life as well as out, so a puff
+        // does not appear at full strength the instant it is made.
+        const a = c.a * Math.min(k * 5, 1) * (1 - k) * (1 - k);
+        if (a < 0.008) continue;
         const r = c.r * M;
-        if (r < 0.35) continue;
+        if (r < 0.4) continue;
         const px = this.sx(c.x), py = this.sy(c.y);
         if (px < -r - 40 || px > this.w + r + 40 || py < -r - 40 || py > this.h + r + 40) continue;
-        ctx.fillStyle = `rgba(214,246,255,${a.toFixed(3)})`;
+        // Capped well short of the viewport: nothing in a trail should ever be
+        // the size of the screen.
+        ctx.fillStyle = `rgba(206,236,248,${a.toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(px, py, Math.min(r, this.w * 0.4), 0, TAU);
+        ctx.arc(px, py, Math.min(r, this.h * 0.14), 0, TAU);
         ctx.fill();
       }
       ctx.restore();

@@ -449,19 +449,20 @@ export class Lander {
     const cond = f.contrail(this.altitude);
     if (cond > 0.02 && this.throttle > 0.12 && this.fuel > 0 && !this.landed) {
       this._condClock = (this._condClock || 0) + dt;
-      const every = 0.035 / Math.max(this.throttle, 0.2);
+      const every = 0.075 / Math.max(this.throttle, 0.25);
       while (this._condClock > every) {
         this._condClock -= every;
         const bell = LANDER.legH * 0.55;
         this.contrail.push({
           x: this.x - Math.sin(this.angle) * -bell,
           y: this.y + Math.cos(this.angle) * bell,
-          // Metres, and generous ones: a condensation trail is a cloud, tens to
-          // hundreds of metres across. Sized like exhaust particles it was
-          // invisible at every altitude you would actually see one from.
-          r: 7 + Math.random() * 9,
-          a: cond * (0.5 + this.throttle * 0.5),
-          age: 0, life: 7 + cond * 9 + Math.random() * 3,
+          // Metres. Big enough to read as cloud from flying altitude, and
+          // capped: a trail is a ribbon that widens behind you, not a growing
+          // sphere. Each puff carries its own limit so the ribbon has an edge.
+          r: 3.5 + Math.random() * 4,
+          rMax: 22 + Math.random() * 26,
+          a: cond * (0.18 + this.throttle * 0.16),
+          age: 0, life: 5 + cond * 5 + Math.random() * 3,
         });
       }
     }
@@ -470,12 +471,15 @@ export class Lander {
       const c = this.contrail[i];
       c.age += dt;
       if (c.age > c.life) { this.contrail.splice(i, 1); continue; }
-      // It spreads and drifts downwind, which is what makes it read as weather
-      // rather than as a line drawn behind the ship.
-      c.r += dt * (14 + c.r * 0.55);
+      // Spreads at a steady rate to its own limit and drifts downwind, which is
+      // what makes it read as weather rather than as a line drawn behind the
+      // ship. It used to grow by a fraction of its own radius each second —
+      // exponential, uncapped, and a quarter of a million metres across by the
+      // end of a puff's life, which is where the screen-filling orb came from.
+      c.r = Math.min(c.rMax, c.r + dt * 4.5);
       c.x += wind * dt * 0.35;
     }
-    if (this.contrail.length > 220) this.contrail.splice(0, this.contrail.length - 220);
+    if (this.contrail.length > 140) this.contrail.splice(0, this.contrail.length - 140);
 
     this.trail.push({ x: this.x, y: this.y });
     if (this.trail.length > 90) this.trail.shift();
