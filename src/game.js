@@ -4,6 +4,11 @@ import { generatePlanet } from './planet.js';
 import { trainingPlanet, Tutorial } from './tutorial.js';
 import { generateTerrain } from './terrain.js';
 import { buildCatalogue, Survey, lifeStanding, BANDS, BAND_LABEL, INSTRUMENTS } from './dataset.js';
+
+// Layers that carry sample parcels. The lowest one does not: down there the
+// instruments are pointed at the ground, building the map, and the air is close
+// enough to read without hunting for a volume of it worth sampling.
+const PARCEL_BANDS = ['exo', 'upper', 'mid'];
 import { Flight, Lander, Explorer } from './ship.js';
 import { UPGRADES, makeShip, migrateShip, stat, costOf, canRead } from './upgrades.js';
 import { Renderer, INK, WARN } from './render.js';
@@ -388,12 +393,26 @@ export class Game {
   seedParcels() {
     this.parcels = [];
     this.parcelClock = 0;
-    for (const key of ['exo', 'upper', 'mid']) this.spawnParcels(key, 3);
+    for (const key of PARCEL_BANDS) this.spawnParcels(key, 3);
+  }
+
+  // Readings this band still owes that the ship can actually take. A parcel is
+  // only worth flying to if there is something in it, so this decides both how
+  // many to make and when to stop making them.
+  bandPending(band) {
+    return this.survey.pending('SKY')
+      .filter((e) => e.band === band && canRead(this.ship, e)).length;
   }
 
   spawnParcels(band, n) {
     const r = BANDS[band];
     if (!r) return;
+    // Never make an empty one. The exosphere holds a single readable entry on
+    // most worlds, so three parcels up there guaranteed two of them would have
+    // nothing in them.
+    const live = this.parcels.filter((p) => p.band === band && !p.taken).length;
+    n = Math.min(n, this.bandPending(band) - live);
+    if (n <= 0) return;
     const t = this.terrain, l = this.lander;
     for (let i = 0; i < n; i++) {
       const frac = lerp(r[0] + 0.03, r[1] - 0.03, Math.random());
@@ -426,26 +445,29 @@ export class Game {
       }
       p.x = wrap(p.x + wind * dt, t.width);
       p.y += Math.sin(this.t * 0.5 + p.phase) * 4 * dt;
+      // A parcel whose layer has been read out has nothing to offer and stops
+      // being drawn. Better than letting the player fly to it and be told so.
+      if (this.bandPending(p.band) === 0) { this.parcels.splice(i, 1); continue; }
       const d = Math.hypot(wrapDelta(l.x, p.x, t.width), l.y - p.y);
       if (d < p.r && !l.dead) {
         p.taken = 0.0001;
-        const got = this.sampleBand(p.band, 3);
+        const got = this.sampleBand(p.band, 2);
         this.audio.chime(880);
-        this.hud.say(got
-          ? `SAMPLED — ${got} ${BAND_LABEL[p.band]} READING${got === 1 ? '' : 'S'}`
-          : `${BAND_LABEL[p.band]} SAMPLED — NOTHING LEFT TO READ HERE`, 2.2);
+        if (got) {
+          this.hud.say(`SAMPLED — ${got} ${BAND_LABEL[p.band]} READING${got === 1 ? '' : 'S'}`, 2.2);
+        }
       }
     }
-    // More of the layer becomes worth reading the longer you spend in it.
+    // Keep something in the layer worth steering for, for as long as the layer
+    // still owes readings. Waiting nine seconds to replace one meant a fast
+    // descent passed straight through with nothing to do.
     const here = this.band();
-    if (here && here !== 'low') {
+    if (here && PARCEL_BANDS.includes(here)) {
       this.parcelClock = (this.parcelClock || 0) + dt;
       const live = this.parcels.filter((p) => p.band === here && !p.taken).length;
-      if (this.parcelClock > 9 && live < 4) {
+      if (this.parcelClock > (live ? 7 : 2.5) && live < 4) {
         this.parcelClock = 0;
-        if (this.survey.pending('SKY').some((e) => e.band === here && canRead(this.ship, e))) {
-          this.spawnParcels(here, 1);
-        }
+        this.spawnParcels(here, live ? 1 : 2);
       }
     }
   }
@@ -497,8 +519,15 @@ export class Game {
   collectSky(dt) {
     const l = this.lander;
     if (l.dead) return;
-    this.updateParcels(dt);
     this.mapGround(dt);
+    this.collectTrickle(dt);
+    // Parcels are updated after the trickle, never before: culling exhausted
+    // ones first and then letting the trickle empty a layer leaves a parcel
+    // hanging in it until the next frame.
+    this.updateParcels(dt);
+  }
+
+  collectTrickle(dt) {
     this.skyClock = (this.skyClock || 0) - dt;
     if (this.skyClock > 0) return;
     const inBand = (b) => this.inBand(b);
@@ -506,9 +535,13 @@ export class Game {
       .find((e) => canRead(this.ship, e) && (!e.band || inBand(e.band)));
     if (next) {
       this.gain(next.id);
-      // A slow trickle from sitting in the layer. Flying a transect through the
-      // parcels is five times faster, which is the point of them.
-      this.skyClock = 2.1;
+      // Down in the lowest layer you are close enough to read the air
+      // continuously and the instruments are pointed at the ground instead, so
+      // sampling there is quick. Higher up it is a slow backstop behind the
+      // parcels — at one reading every two seconds it emptied every layer long
+      // before the ship could reach anything, and every parcel arrived at was
+      // an empty one.
+      this.skyClock = this.inBand('low') ? 2.2 : 13;
     } else {
       this.skyClock = 0.3;
       // Tell the player where the remaining readings live.
