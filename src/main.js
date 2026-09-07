@@ -3,7 +3,7 @@
 import { Game } from './game.js';
 import { Input } from './input.js';
 import { loadDisplay } from './display.js';
-import { DEBUG_BUILD } from './debug.js';  // remove before release
+import { DEBUG_BUILD, runCommand } from './debug.js';  // remove before release
 
 loadDisplay();
 const canvas = document.getElementById('scene');
@@ -18,6 +18,66 @@ window.addEventListener('keydown', wake, { once: true });
 
 // A debug build should never be shippable without it being obvious on screen.
 if (DEBUG_BUILD) document.getElementById('debug-badge').hidden = false;
+
+/* ------------------------------------------------------ debug terminal -- */
+// Removed with the rest of the debug build; nothing outside this block and
+// debug.js knows it exists.
+if (DEBUG_BUILD) {
+  const term = document.getElementById('term');
+  const out = document.getElementById('term-out');
+  const inp = document.getElementById('term-in');
+  const history = [];
+  let hist = 0;
+  const say = (text) => {
+    if (!text) return;
+    out.textContent = `${out.textContent}${out.textContent ? '\n' : ''}${text}`;
+    out.scrollTop = out.scrollHeight;
+  };
+  const openTerm = () => {
+    term.hidden = false;
+    game.termOpen = true;
+    input.down.clear();          // whatever was held stays held otherwise
+    inp.value = '';
+    inp.focus();
+  };
+  const closeTerm = () => {
+    term.hidden = true;
+    game.termOpen = false;
+    inp.blur();
+  };
+  window.__term = { open: openTerm, close: closeTerm, run: (l) => say(runCommand(game, l)) };
+
+  window.addEventListener('keydown', (e) => {
+    if (!term.hidden) return;
+    // Not while a menu has the keyboard, and not while typing anywhere else.
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+    if (e.code === 'KeyT' || (e.code === 'Backslash' && !e.shiftKey)) {
+      e.preventDefault();
+      openTerm();
+    }
+  });
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.code === 'Escape') { closeTerm(); return; }
+    if (e.code === 'ArrowUp' && history.length) {
+      hist = Math.max(0, hist - 1); inp.value = history[hist]; e.preventDefault(); return;
+    }
+    if (e.code === 'ArrowDown' && history.length) {
+      hist = Math.min(history.length, hist + 1);
+      inp.value = history[hist] ?? ''; e.preventDefault(); return;
+    }
+    if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return;
+    const line = inp.value;
+    inp.value = '';
+    if (!line.trim()) { closeTerm(); return; }
+    history.push(line); hist = history.length;
+    say(`> ${line}`);
+    let reply;
+    try { reply = runCommand(game, line); }
+    catch (err) { reply = `command failed: ${err.message}`; }
+    say(reply);
+  });
+}
 
 // Same check on the way in, where it is loud enough to act on.
 if (game.hud.missing?.length) {
@@ -39,6 +99,7 @@ muteBtn.addEventListener('click', () => {
 // Global shortcuts that work from any screen.
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'BUTTON' && e.code === 'Enter') return;
+  if (game.termOpen) return;                 // the console has the keyboard
   if (e.code === 'KeyM') { muteBtn.click(); }
   // Refitting is between visits, so U only works when there is no world under
   // you; the catalogue is just reading and works anywhere.

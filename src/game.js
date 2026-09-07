@@ -12,7 +12,7 @@ import { Audio } from './audio.js';
 import { load, save, wipe } from './save.js';
 import { display, setDisplay, resetDisplay, DEFAULTS } from './display.js';
 import { DEBUG_BUILD, debugRefill } from './debug.js';  // remove before release
-import { clamp, lerp, wrap, wrapDelta, commas, sig, smoothstep, approach } from './util.js';
+import { clamp, lerp, wrap, wrapDelta, commas, sig, smoothstep, approach, TAU } from './util.js';
 
 const OVERLAY = document.getElementById('overlay');
 
@@ -67,6 +67,8 @@ export class Game {
     this.landingSite = null;
     this.landingClass = null;
     this._washedFlora = false;
+    this.seedParcels();
+    this.mapped = new Float32Array(256);   // low-band survey coverage, by column
     this.abandoned = false;
     this.wrecked = 0;
     this.evaLocked = false;
@@ -126,7 +128,9 @@ export class Game {
     this.flight && (this.flight._t = this.t);
     const inp = this.input;
 
-    if (this.paused) { this.hud.tickTicker(performance.now() / 1000); return; }
+    // The development console freezes the world while it has the keyboard, so a
+    // command is typed into a still frame rather than into a falling lander.
+    if (this.paused || this.termOpen) { this.hud.tickTicker(performance.now() / 1000); return; }
     if (this.state === 'flight') this.updateFlight(dt);
     else if (this.state === 'eva') this.updateEva(dt);
     if (this.state === 'flight' || this.state === 'eva') this.updateTutorial(dt);
@@ -172,7 +176,7 @@ export class Game {
 
     this.hud.header(p, this.survey,
       l.landed ? 'LANDED' : this.terrain.deck ? 'ENVELOPE' : 'DESCENT');
-    this.hud.flight(l, this.flight, this.ship);
+    this.hud.flight(l, this.flight, this.ship, this.mapCoverage());
     this.hud.environment(p, this.flight, l.altitude);
     this.hud.science(this.survey, this.ship);
     this.hud.impact(this.impact);
@@ -361,18 +365,150 @@ export class Game {
 
   // Sky readings only exist in the altitude band the instrument works in, so
   // a full atmospheric profile means actually flying the whole column.
+  band() {
+    const frac = clamp(this.lander.altitude / this.terrain.ceiling, 0, 1);
+    for (const key of ['exo', 'upper', 'mid', 'low']) {
+      const r = BANDS[key];
+      if (frac >= r[0] && frac <= r[1]) return key;
+    }
+    return null;
+  }
+
+  inBand(b) {
+    const frac = clamp(this.lander.altitude / this.terrain.ceiling, 0, 1);
+    const r = BANDS[b];
+    return !!r && frac >= r[0] && frac <= r[1];
+  }
+
+  // Sample parcels. One point measurement does not characterise a layer — you
+  // need a transect through it — so the fast way to read a band is to fly the
+  // instruments through the parcels of it that are worth reading. Drifting on
+  // the wind, appearing over time, and worth steering for: the descent is a
+  // long way down and it should be a flight, not a wait.
+  seedParcels() {
+    this.parcels = [];
+    this.parcelClock = 0;
+    for (const key of ['exo', 'upper', 'mid']) this.spawnParcels(key, 3);
+  }
+
+  spawnParcels(band, n) {
+    const r = BANDS[band];
+    if (!r) return;
+    const t = this.terrain, l = this.lander;
+    for (let i = 0; i < n; i++) {
+      const frac = lerp(r[0] + 0.03, r[1] - 0.03, Math.random());
+      // Placed ahead of and around the ship rather than anywhere on the world,
+      // or they would be unreachable on a sixteen-kilometre circumference.
+      const spread = t.width * 0.06;
+      this.parcels.push({
+        band,
+        x: wrap((l ? l.x : 0) + (Math.random() - 0.5) * spread, t.width),
+        y: t.ceiling * frac,
+        r: 55 + Math.random() * 45,
+        phase: Math.random() * TAU,
+        age: 0,
+        taken: 0,
+      });
+    }
+  }
+
+  updateParcels(dt) {
+    if (!this.parcels) return;
+    const l = this.lander, t = this.terrain;
+    const wind = this.flight.windAt(l.altitude, this.t) * 0.4;
+    for (let i = this.parcels.length - 1; i >= 0; i--) {
+      const p = this.parcels[i];
+      p.age += dt;
+      if (p.taken) {
+        p.taken += dt;
+        if (p.taken > 1.1) this.parcels.splice(i, 1);
+        continue;
+      }
+      p.x = wrap(p.x + wind * dt, t.width);
+      p.y += Math.sin(this.t * 0.5 + p.phase) * 4 * dt;
+      const d = Math.hypot(wrapDelta(l.x, p.x, t.width), l.y - p.y);
+      if (d < p.r && !l.dead) {
+        p.taken = 0.0001;
+        const got = this.sampleBand(p.band, 3);
+        this.audio.chime(880);
+        this.hud.say(got
+          ? `SAMPLED — ${got} ${BAND_LABEL[p.band]} READING${got === 1 ? '' : 'S'}`
+          : `${BAND_LABEL[p.band]} SAMPLED — NOTHING LEFT TO READ HERE`, 2.2);
+      }
+    }
+    // More of the layer becomes worth reading the longer you spend in it.
+    const here = this.band();
+    if (here && here !== 'low') {
+      this.parcelClock = (this.parcelClock || 0) + dt;
+      const live = this.parcels.filter((p) => p.band === here && !p.taken).length;
+      if (this.parcelClock > 9 && live < 4) {
+        this.parcelClock = 0;
+        if (this.survey.pending('SKY').some((e) => e.band === here && canRead(this.ship, e))) {
+          this.spawnParcels(here, 1);
+        }
+      }
+    }
+  }
+
+  // Take up to `n` pending readings from a band. Returns how many were taken.
+  sampleBand(band, n) {
+    let got = 0;
+    for (const e of this.survey.pending('SKY')) {
+      if (got >= n) break;
+      if (e.band && e.band !== band) continue;
+      if (!canRead(this.ship, e)) continue;
+      if (this.gain(e.id)) got++;
+    }
+    return got;
+  }
+
+  // The lowest layer has a different job. There are no parcels worth chasing
+  // down here — you are close enough to read the air continuously — so the
+  // instruments point down instead, and flying a track across the ground builds
+  // a map of it. Mapped ground is graded for what it is worth setting down on,
+  // which is the difference between hunting for somewhere flat and choosing.
+  mapGround(dt) {
+    const l = this.lander, t = this.terrain;
+    if (l.dead || l.landed) return;
+    const alt = l.altitude;
+    // Too high and the swath is coarse; too low and you see almost nothing at
+    // once. There is a best altitude to survey from, and it is not the ground.
+    if (alt > t.ceiling * 0.34 || alt < 8) return;
+    const n = this.mapped.length;
+    const cell = t.width / n;
+    // Swath widens with height, the way a real footprint does.
+    const swath = clamp(alt * 1.5, 60, 900);
+    const rate = dt * clamp(1.4 - alt / (t.ceiling * 0.34), 0.25, 1.4);
+    const c0 = Math.floor((l.x - swath) / cell), c1 = Math.floor((l.x + swath) / cell);
+    for (let c = c0; c <= c1; c++) {
+      const i = wrap(c, n);
+      if (this.mapped[i] < 1) this.mapped[i] = Math.min(1, this.mapped[i] + rate);
+    }
+  }
+
+  // How much of the world the downward instruments have covered, 0..1.
+  mapCoverage() {
+    if (!this.mapped) return 0;
+    let sum = 0;
+    for (let i = 0; i < this.mapped.length; i++) sum += this.mapped[i];
+    return sum / this.mapped.length;
+  }
+
   collectSky(dt) {
     const l = this.lander;
     if (l.dead) return;
+    this.updateParcels(dt);
+    this.mapGround(dt);
     this.skyClock = (this.skyClock || 0) - dt;
     if (this.skyClock > 0) return;
-    const frac = clamp(l.altitude / this.terrain.ceiling, 0, 1);
-    const inBand = (b) => { const r = BANDS[b]; return r && frac >= r[0] && frac <= r[1]; };
+    const inBand = (b) => this.inBand(b);
     const next = this.survey.pending('SKY')
       .find((e) => canRead(this.ship, e) && (!e.band || inBand(e.band)));
     if (next) {
       this.gain(next.id);
-      this.skyClock = 0.42;
+      // A slow trickle from sitting in the layer. Flying a transect through the
+      // parcels is five times faster, which is the point of them.
+      this.skyClock = 2.1;
     } else {
       this.skyClock = 0.3;
       // Tell the player where the remaining readings live.
@@ -436,6 +572,8 @@ export class Game {
   }
 
   onDestroyed(reason) {
+    // Where to put the next one: over the ground that killed this one, low.
+    this.wreckAt = { x: this.lander.x, alt: 100 };
     // A wreck: everything an abandoned lander leaves behind, scattered, plus
     // whatever the impact did to the ground it hit.
     this.impact += 45;
@@ -675,14 +813,15 @@ export class Game {
     if (!this.planet) { this.renderIdle(); return; }
     r.begin();
     r.worldW = this.terrain.width;
-    r.drawSky(this.planet, this.terrain, this.t);
+    r.drawSky(this.planet, this.terrain, this.flight, this.t);
     r.drawStars(this.planet, this.terrain, this.t);
     r.drawAtmosphere(this.planet, this.terrain, this.flight, this.t);
     r.drawTerrain(this.terrain, this.planet, this.t);
     r.drawDepthHaze(this.planet, this.terrain);
     r.drawWeather(this.planet, this.terrain, this.flight, this.t, dt);
     if (this.state === 'flight' || this.state === 'lost') {
-      r.drawLandingZones(this.terrain, this.lander);
+      r.drawParcels(this.parcels, this.terrain, this.t);
+      r.drawLandingZones(this.terrain, this.lander, this.mapped);
       r.drawPrediction(this.lander, this.terrain, this.flight);
     }
     r.drawFlora(this.terrain, this.planet, this.t);
@@ -1047,10 +1186,13 @@ export class Game {
         const a = e.target.closest('[data-a]')?.dataset.a;
         if (a === 'retry') {
           this.close();
-          this.lander = new Lander(this.flight);
+          // A replacement comes down where the last one did, and comes down
+          // close. You have already flown that column once; flying it again to
+          // reach the part that went wrong is not the game.
+          this.lander = new Lander(this.flight, this.wreckAt);
           this.r.cam.z = 0.2;
           this.setState('flight');
-          this.hud.say('REPLACEMENT LANDER ON APPROACH', 3);
+          this.hud.say('REPLACEMENT LANDER — DROPPED SHORT, 100 m AND CLOSING', 3.4);
         }
         if (a === 'bank') { this.close(); this.depart(); }
       };

@@ -60,6 +60,7 @@
             <div><span class="lbl">ATTITUDE</span><span class="val" id="v-att">0.0°</span></div>
             <div><span class="lbl">T / W</span><span class="val" id="v-twr">—</span></div>
             <div><span class="lbl">RETRO</span><span class="val" id="v-retro">—</span></div>
+            <div><span class="lbl">GROUND MAP</span><span class="val" id="v-map">0%</span></div>
             <div><span class="lbl">LOAD</span><span class="val" id="v-gee">1.00 g</span></div>
           </div>
         </div>
@@ -127,6 +128,11 @@
     <span id="fault-badge" hidden></span>
     <button id="mute" title="Sound">♪</button>
   </div>
+</div>
+<!-- Development console. Removed with the rest of the debug build. -->
+<div id="term" hidden>
+  <pre id="term-out"></pre>
+  <div id="term-line"><span>&gt;</span><input id="term-in" autocomplete="off" spellcheck="false"></div>
 </div>
 <script type="module" src="src/main.js"></script>
 <noscript><p style="color:#7df3c0;font-family:monospace;padding:2rem">Exosphere needs JavaScript.</p></noscript>

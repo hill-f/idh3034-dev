@@ -48,6 +48,29 @@ export class Flight {
 
   densityAt(alt) { return this.rho0 * Math.exp(-Math.max(alt, 0) / this.H); }
 
+  // Brightness of the daytime sky at this altitude, 0..1. Sunlight is only
+  // visible as sky where there is air above you to scatter it, so this is the
+  // insolation weighted by the optical depth of the column overhead.
+  //
+  // It is why the sky is black from orbit and black on an airless world at
+  // noon, why it is bright blue at the bottom of a thick one, and why you can
+  // see stars in daylight on Mars but not on Earth. Stars disappear when the
+  // sky behind them outshines them, which is a brightness comparison and not a
+  // rule about the time of day.
+  skyGlow(alt) {
+    // Rayleigh optical depth goes with the mass of air above you. Real scale
+    // heights run to tens of kilometres, which is far taller than the column
+    // this game flies, so pressure alone barely moves across a descent and the
+    // sky would never change. The altitude bands already treat the top of the
+    // playable column as the exosphere — nothing above you — so the column
+    // fraction is used as the profile and the surface pressure sets the depth.
+    // The two agree at both ends, which is what matters.
+    const q = clamp(1 - alt / Math.max(this.t.ceiling, 1), 0, 1);
+    const tau = this.p.atmo.pressure * 3.2 * Math.pow(q, 1.3);
+    const lit = clamp((this.p.orbit.flux || 0) / 1361, 0, 6);
+    return clamp(Math.pow(lit, 0.4) * (1 - Math.exp(-tau)), 0, 1);
+  }
+
   // How readily this air will hold a condensation trail: there has to be enough
   // of it to carry one, and something in it near enough to condensing to freeze
   // onto the plume. A vacuum world leaves no wake, and neither does a hot dry
@@ -83,22 +106,34 @@ export class Flight {
 }
 
 export class Lander {
-  constructor(flight) {
+  // `dropAt` puts a replacement in low over a given column instead of at the
+  // top of the atmosphere. Re-flying an eight-minute descent to get back to the
+  // hundred metres that actually went wrong is the least interesting way to
+  // spend the time.
+  constructor(flight, dropAt = null) {
     this.f = flight;
     const t = flight.t;
-    // Real worlds drop you somewhere arbitrary and finding a site is the job.
-    // The training descent is not the place to learn that lesson, so it enters
-    // over the kindest ground on the world and with no sideways rate to fight.
     const training = !!flight.p.synthetic;
-    // A survey opens in the exosphere, always. Arriving over a high plateau used
-    // to put the ship two thirds of the way down the column before anyone had
-    // touched a control, because the bands are fractions of a global ceiling and
-    // a mountain eats into that. Entry is therefore over ground low enough that
-    // the top band is genuinely the top band.
-    this.x = training ? t.kindestGround() : t.entryX(BANDS_EXO_FLOOR);
-    this.y = t.ceiling;
-    this.vx = training ? 0 : (Math.random() - 0.5) * 8;
-    this.vy = -14;
+    if (dropAt) {
+      // A replacement, dropped in over the column that took the last one.
+      this.x = wrap(dropAt.x, t.width);
+      this.y = t.heightAt(this.x) + (dropAt.alt ?? 100);
+      this.vx = 0;
+      this.vy = -2;
+    } else {
+      // Real worlds drop you somewhere arbitrary and finding a site is the job.
+      // The training descent is not the place to learn that lesson, so it enters
+      // over the kindest ground on the world and with no sideways rate to fight.
+      //
+      // A survey opens in the exosphere, always. Arriving over a high plateau
+      // used to put the ship two thirds of the way down the column before
+      // anyone had touched a control, because the bands are fractions of a
+      // global ceiling and a mountain eats into that.
+      this.x = training ? t.kindestGround() : t.entryX(BANDS_EXO_FLOOR);
+      this.y = t.ceiling;
+      this.vx = training ? 0 : (Math.random() - 0.5) * 8;
+      this.vy = -14;
+    }
     this.angle = 0;
     this.angVel = 0;
     this.throttle = 0;

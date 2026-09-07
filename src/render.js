@@ -371,24 +371,36 @@ export class Renderer {
   }
 
   /* -------------------------------------------------------------- scene --- */
-  drawSky(planet, terrain, t) {
+  drawSky(planet, terrain, flight, t) {
     const ctx = this.ctx;
     const [hue, sat, light] = skyAccent(planet);
+    // The sky is only bright where there is air above it to scatter sunlight,
+    // so the gradient is sampled from the same airglow model the stars use:
+    // black at the top of the column on every world, and as bright at the
+    // bottom as that world's air and its star can make it.
+    const glowAt = (y) => flight ? flight.skyGlow(Math.max(y - terrain.maxH * 0.3, 0)) : 1;
+    const gTop = glowAt(terrain.ceiling * 1.1);
+    const gMid = glowAt(terrain.ceiling * 0.45);
+    const gLow = glowAt(0);
+    this.skyGlow = glowAt(this.cam.y);
     // Anchored to the visible column rather than the whole world, so the band
     // of colour sits where the atmosphere actually is on screen.
     if (display.flat) {
       // No gradient, no blending: the plainest thing a 2D context can do.
-      ctx.fillStyle = hsl(hue, sat, lift(light * 0.7));
+      ctx.fillStyle = hsl(hue, sat, lift(light * 0.7 * (0.25 + this.skyGlow * 0.75)));
       ctx.fillRect(0, 0, this.w, this.h);
       return;
     }
     const groundY = clamp(this.sy(terrain.maxH * 0.4), this.h * 0.35, this.h * 1.35);
     const topY = Math.min(this.sy(terrain.ceiling * 1.25), 0);
     const grad = ctx.createLinearGradient(0, topY, 0, groundY);
-    grad.addColorStop(0, hsl(hue, sat * 0.5, lift(0.02)));
-    grad.addColorStop(0.45, hsl(hue, sat * 0.7, lift(light * 0.34)));
-    grad.addColorStop(0.85, hsl(hue, sat, lift(light * 0.8)));
-    grad.addColorStop(1, hsl(hue, sat, lift(light)));
+    // A floor under each stop so an airless world is still a readable black
+    // rather than a hole, and the horizon still separates from the ground.
+    const k = (g) => 0.16 + g * 0.84;
+    grad.addColorStop(0, hsl(hue, sat * 0.5, lift(0.02 * k(gTop))));
+    grad.addColorStop(0.45, hsl(hue, sat * 0.7, lift(light * 0.34 * k(gMid))));
+    grad.addColorStop(0.85, hsl(hue, sat, lift(light * 0.8 * k(gLow))));
+    grad.addColorStop(1, hsl(hue, sat, lift(light * k(gLow))));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.w, this.h);
   }
@@ -398,7 +410,13 @@ export class Renderer {
     // Star field fades out as the atmosphere thickens below you.
     const alt = clamp((this.cam.y) / terrain.ceiling, 0, 1);
     // Thin air means a black sky full of stars all the way to the ground.
-    const clarity = clamp(0.35 + alt * 0.75 - Math.log10(planet.atmo.pressure + 1e-6) * 0.075, 0.06, 1);
+    // Stars go out when the sky behind them outshines them. That is a
+    // brightness comparison, not a rule about altitude: they stay visible all
+    // the way to the ground on an airless world and in the daylight of a thin
+    // one, and they are gone well above the surface of a thick one.
+    const clarity = clamp(0.35 + alt * 0.75 - Math.log10(planet.atmo.pressure + 1e-6) * 0.075, 0.06, 1)
+      * clamp(1 - (this.skyGlow ?? 0) * 1.15, 0, 1);
+    if (clarity < 0.012) return;
     if (!this._stars) {
       this._stars = [];
       for (let i = 0; i < 260; i++) {
@@ -1530,7 +1548,45 @@ export class Renderer {
   }
 
   // Highlight ground the legs will actually accept, within the visible span.
-  drawLandingZones(terrain, l) {
+  // Sample parcels: volumes of the layer worth putting the instruments through.
+  // Drawn as a ring with a soft interior so they read as something to fly into
+  // rather than something to avoid.
+  drawParcels(parcels, terrain, t) {
+    if (!parcels || !parcels.length) return;
+    const ctx = this.ctx;
+    const M = this.cam.z;
+    for (const p of parcels) {
+      const r = p.r * M;
+      if (r < 3) continue;
+      const px = this.sx(p.x), py = this.sy(p.y);
+      if (px < -r - 60 || px > this.w + r + 60 || py < -r - 60 || py > this.h + r + 60) continue;
+      // A taken parcel flashes out rather than vanishing.
+      const take = p.taken ? clamp(p.taken / 1.1, 0, 1) : 0;
+      const grow = 1 + take * 1.6;
+      const a = p.taken ? (1 - take) : 0.55 + 0.25 * Math.sin(t * 2.4 + p.phase);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = p.taken ? '#d8fff0' : 'rgba(255,194,87,0.95)';
+      ctx.lineWidth = (p.taken ? 2.2 : 1.6) * this.px;
+      ctx.setLineDash(p.taken ? [] : [7 * this.px, 6 * this.px]);
+      ctx.lineDashOffset = -t * 22;
+      ctx.beginPath();
+      ctx.ellipse(px, py, r * grow, r * grow * 0.62, 0, 0, TAU);
+      ctx.stroke();
+      if (!p.taken && r > 16) {
+        ctx.setLineDash([]);
+        ctx.globalAlpha = a * 0.4;
+        ctx.lineWidth = this.px;
+        ctx.beginPath();
+        ctx.ellipse(px, py, r * 0.55, r * 0.34, 0, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  drawLandingZones(terrain, l, mapped) {
     // Nowhere to land is not the same as nowhere flat: a deck must not be
     // marked up as if some of it would take the legs.
     if (terrain.deck || l.landed || l.dead || this.cam.z < 0.7) return;
@@ -1555,11 +1611,42 @@ export class Renderer {
       }
       run = null;
     };
+    // Ground the downward instruments have actually covered is graded and drawn
+    // solid; ground they have not is still marked, but faintly — you can always
+    // see that something is flat, and mapping tells you how flat.
+    const cover = (x) => {
+      if (!mapped) return 1;
+      return mapped[wrap(Math.floor(x / (terrain.width / mapped.length)), mapped.length)];
+    };
     for (let x = this.cam.x - half; x <= this.cam.x + half; x += stepW) {
       const ok = terrain.flatnessAt(x, 12) <= 6 && !terrain.isSubmerged(x);
       if (ok && run === null) run = x;
       else if (!ok && run !== null) flush(x);
     }
+    ctx.globalAlpha = 0.9 * fade;
+    // A second pass over the surveyed stretches, brighter and unbroken.
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(200,255,225,0.95)';
+    ctx.lineWidth = 2.2;
+    let mrun = null;
+    const mflush = (end) => {
+      if (mrun !== null && end - mrun > 14) {
+        ctx.beginPath();
+        for (let x = mrun; x <= end; x += stepW) {
+          const px = this.sx(x), py = this.sy(terrain.heightAt(x)) + 3;
+          x === mrun ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      mrun = null;
+    };
+    for (let x = this.cam.x - half; x <= this.cam.x + half; x += stepW) {
+      const good = cover(x) > 0.55 && terrain.flatnessAt(x, 12) <= 3.2 &&
+                   !terrain.isSubmerged(x);
+      if (good && mrun === null) mrun = x;
+      else if (!good && mrun !== null) mflush(x);
+    }
+    mflush(this.cam.x + half);
     flush(this.cam.x + half);
     ctx.restore();
     ctx.globalAlpha = 1;

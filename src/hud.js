@@ -16,7 +16,7 @@ export class Hud {
       fuel: $('b-fuel'), fuelV: $('v-fuel'), hull: $('b-hull'), hullV: $('v-hull'),
       thr: $('b-thr'), thrV: $('v-thr'),
       att: $('v-att'), twr: $('v-twr'), gee: $('v-gee'),
-      tdn: $('v-tdn'), burn: $('v-burn'), retro: $('v-retro'),
+      tdn: $('v-tdn'), burn: $('v-burn'), retro: $('v-retro'), map: $('v-map'),
       eva: $('p-eva'), o2: $('b-o2'), o2V: $('v-o2'), strain: $('b-strain'),
       strainV: $('v-strain'), suit: $('v-suit'), toship: $('v-toship'),
       margin: $('v-margin'), jet: $('b-jet'), jetV: $('v-jet'), integ: $('v-integ'),
@@ -75,7 +75,7 @@ export class Hud {
     if (e.phase.textContent !== phase) e.phase.textContent = phase;
   }
 
-  flight(l, flight, ship) {
+  flight(l, flight, ship, mapFrac = null) {
     const e = this.el;
     const alt = Math.max(0, l.altitude);
     this.seg.alt.set(String(Math.round(alt)));
@@ -92,6 +92,10 @@ export class Hud {
     const twr = l.twr;
     e.twr.textContent = `${twr.toFixed(2)}${twr < 1.15 ? ' LOW' : ''}`;
     e.gee.textContent = `${l.gee.toFixed(2)} g`;
+    // Coverage of the downward survey. Only meaningful once the instruments
+    // can see the ground at all, so it reads as a dash until then.
+    this.val(e.map, mapFrac === null ? '—' : `${Math.round(mapFrac * 100)}%`,
+             mapFrac === null ? '' : mapFrac > 0.6 ? 'good' : mapFrac > 0.2 ? 'warn' : '');
 
     // What this trajectory arrives at, against what the legs will take.
     const gear = stat(ship, 'gear');

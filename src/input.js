@@ -27,6 +27,13 @@ export class Input {
     this.pressed = new Set();
     this.released = new Set();
     this._onKey = (e) => {
+      // Typing into a field is typing, not flying. Without this the development
+      // console flies the lander around while you write a command in it.
+      const el = e.target;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
+        if (e.type === 'keyup') this.down.clear();
+        return;
+      }
       const a = MAP[e.code];
       if (a) {
         if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();

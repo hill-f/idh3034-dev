@@ -317,3 +317,16 @@ table.log td.n{color:var(--ink);text-align:right}
   .w.s2{animation:none}
   .row.new{animation:none}
 }
+
+
+/* Development console — goes with the debug build. */
+#term{position:fixed;left:50%;transform:translateX(-50%);bottom:64px;width:min(680px,72vw);
+  z-index:60;background:rgba(6,12,11,.94);border:1px solid var(--ink-4);border-radius:3px;
+  font:12px/1.6 var(--mono);color:var(--ink-2);box-shadow:0 12px 40px rgba(0,0,0,.6)}
+#term-out{margin:0;padding:.7em .9em 0;max-height:34vh;overflow:auto;white-space:pre-wrap;
+  color:var(--ink-3);font:inherit}
+#term-out:empty{display:none}
+#term-line{display:flex;gap:.6em;align-items:center;padding:.6em .9em}
+#term-line span{color:var(--alarm)}
+#term-in{flex:1;background:none;border:0;outline:0;color:var(--ink-1);font:inherit;
+  letter-spacing:.06em}

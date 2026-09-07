@@ -111,12 +111,26 @@ the record.
    something in it near enough to condensing, the engine lays a condensation
    trail behind you — on a vacuum world it lays nothing, which is a reading in
    itself.
+   The column is not a wait. Each of the upper bands carries **sample parcels** —
+   volumes of that layer worth putting the instruments through, drifting on the
+   wind, more of them appearing the longer you spend in the layer. Flying a
+   transect through one takes several of that band's readings at once; sitting
+   in the layer still collects them, five times slower. In the lowest band the
+   instruments point down instead: flying a track across the ground builds a
+   **map** of it, and mapped ground is graded for what it is worth setting down
+   on. There is a best altitude to survey from, and it is not the ground.
    Readings live in altitude bands — exosphere, upper, mid, lower —
    and the ladder down the left of the scene shows which bands still owe you
    data. A complete atmospheric profile means actually flying the whole column.
    The scale follows your altitude: from the top of the exosphere the lander is
    a speck over a whole hemisphere of ground, and by the last hundred metres you
-   are reading individual stones.
+   are reading individual stones. The sky follows it too: sunlight is only
+   visible as sky where there is air above you to scatter it, so the background
+   is black and full of stars at the top of any world's column, stays that way
+   all the way down on an airless one, and closes over into daylight as you
+   descend into a thick one — which is also when the stars go out.
+   Lose a lander and the replacement is dropped in a hundred metres over the
+   ground that took the last one. You have flown that column once already.
 3. **Land.** The legs have a touchdown speed, a lateral limit, an attitude limit
    and a roughness limit. Flat ground the legs will accept is marked as you get
    close, and the dashed arc shows where the current trajectory ends up. Hold
@@ -211,17 +225,26 @@ remaining life support. What the planet sounds like follows its own physics:
 air density decides how much of the engine reaches you, and a vacuum world is
 silent apart from the hull.
 
+## The development console
+
+The debug build binds `T` to a one-line console. `surface` sets the lander down
+on the best ground on the world, which is how you get to test what happens after
+a landing without having to earn one first. `help` lists the rest: `low`, `high`,
+`eva`, `fuel`, `impact`, `refit`, `reveal`, `seed`. It freezes the world while it
+has the keyboard.
+
 ## Removing the debug aid
 
-This build ships a development refill: <kbd>`</kbd> or the **DEBUG — REFILL**
-button on the `Esc` menu tops up propellant, hull and life support. A red **DEBUG
-BUILD** badge sits on the console plate whenever it is active, so it cannot go
-out unnoticed.
+This build ships a development refill — <kbd>`</kbd> or the **DEBUG — REFILL**
+button on the `Esc` menu tops up propellant, hull and life support — and the
+console described above. A red **DEBUG BUILD** badge sits on the console plate
+whenever either is active, so neither can go out unnoticed.
 
-To remove it: set `DEBUG_BUILD` to `false` in `src/debug.js`, or delete that file
-and the four references to it — the imports in `src/game.js` and `src/main.js`,
-the `debug` key in `src/input.js`, and the `#debug-badge` span in `index.html`.
-Each of them is commented `remove before release`.
+To remove them: set `DEBUG_BUILD` to `false` in `src/debug.js`, or delete that
+file and the references to it — the imports in `src/game.js` and `src/main.js`,
+the terminal block in `src/main.js`, the `debug` key in `src/input.js`, and the
+`#debug-badge` and `#term` elements in `index.html`. Each is commented
+`remove before release`.
 
 ## The point
 
