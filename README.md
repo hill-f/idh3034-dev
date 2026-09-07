@@ -21,16 +21,28 @@ node serve.js          # http://localhost:8080
 Or anything equivalent — `npx serve`, `python3 -m http.server`, whatever you
 already have. Then open the page. No install step, no bundler.
 
-There is one test, and it is the one that matters:
+There are two tests, and between them they cover everything that can be checked
+without a person at the keyboard:
 
 ```sh
-node test/invariants.mjs      # or: npm test
+npm test                      # both of them
+node test/invariants.mjs      # the worlds
+node test/flight.mjs          # the flying
 ```
 
-It generates a few thousand worlds and asserts that none of them contradicts
-itself — no standing water below the triple point, no dunes in a vacuum, no
-dynamo without a core, no shoreline that disagrees with the reported ocean
-coverage, no oxygen nobody can account for.
+The first generates a few thousand worlds and asserts that none of them
+contradicts itself — no standing water below the triple point, no dunes in a
+vacuum, no dynamo without a core, no shoreline that disagrees with the reported
+ocean coverage, no oxygen nobody can account for.
+
+The second flies them. It samples worlds across the cases the flight model
+breaks at — vacuum, thick air, heavy gravity, ocean, storm, no surface at all —
+and fuzzes a descent and a walk on each with every refit fitted, none fitted,
+and a save so old it has never heard of half the ship. The assertion is not that
+the physics is good, it is that the physics is *finite*: a NaN in the lander is
+not a wrong reading, it is a dead frame loop and a picture that silently stops.
+It also holds the hand-built training body to the same rules as a generated one,
+since nothing upstream stops that drifting.
 
 ## Your first flight
 
@@ -327,6 +339,7 @@ src/
   util.js       numeric helpers
 test/
   invariants.mjs  the coherence checks
+  flight.mjs      the flight model, fuzzed, and the training body
 ```
 
 Worlds are stored by seed alone. The generator is a pure function of that seed,

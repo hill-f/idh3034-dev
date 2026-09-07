@@ -4,7 +4,7 @@
   "description": "A lunar-lander survey game about visiting invented planets and working out what they are.",
   "scripts": {
     "start": "node serve.js",
-    "test": "node test/invariants.mjs"
+    "test": "node test/invariants.mjs && node test/flight.mjs"
   },
   "repository": {
     "type": "git",
