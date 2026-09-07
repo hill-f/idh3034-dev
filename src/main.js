@@ -1,6 +1,6 @@
 // Bootstrap and the fixed-step-ish main loop.
 
-import { Game } from './game.js';
+import { Game, FAST_RATE } from './game.js';
 import { Input } from './input.js';
 import { loadDisplay } from './display.js';
 import { DEBUG_BUILD, runCommand } from './debug.js';  // remove before release
@@ -96,6 +96,24 @@ muteBtn.addEventListener('click', () => {
   muteBtn.blur();
 });
 
+// The same toggle as the key, for anyone who is not on a keyboard. The button
+// reports the rate as well as setting it: greyed out means the game is refusing
+// to compress time, which is a different thing from nobody having asked for it.
+const fastBtn = document.getElementById('fast');
+fastBtn?.addEventListener('click', () => { game.toggleFast(); fastBtn.blur(); });
+function syncFastBtn() {
+  if (!fastBtn) return;
+  const on = game.fast;
+  if (fastBtn._on !== on) {
+    fastBtn._on = on;
+    fastBtn.classList.toggle('on', on);
+    fastBtn.setAttribute('aria-pressed', String(on));
+    fastBtn.textContent = on ? `▶▶ ×${FAST_RATE}` : '▶▶';
+  }
+  const able = game.canFast();
+  if (fastBtn._able !== able) { fastBtn._able = able; fastBtn.disabled = !able; }
+}
+
 // Global shortcuts that work from any screen.
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'BUTTON' && e.code === 'Enter') return;
@@ -122,8 +140,21 @@ function frame(now) {
   const dt = Math.min((now - last) / 1000, 1 / 20);
   last = now;
   try {
+    // Fast-forward is whole extra steps of the same length, never a longer one:
+    // the flight model keeps the timestep it was tuned for, and the guard in
+    // game.update runs between the steps, so the rate can be handed back inside
+    // the frame that needs it rather than after it.
     game.update(dt);
-    game.render(dt);
+    let steps = 1;
+    while (game.fast && steps < FAST_RATE) {
+      input.endFrame();          // an edge belongs to one step, not to both
+      game.update(dt);
+      steps++;
+    }
+    // Screen-space weather is the one thing outside the world clock, so it is
+    // given the whole frame's worth of world time rather than a frame's worth.
+    game.render(dt * steps);
+    syncFastBtn();
   } catch (err) {
     reportFault(err);
   } finally {

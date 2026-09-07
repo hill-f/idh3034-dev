@@ -16,6 +16,17 @@ import { clamp, lerp, wrap, wrapDelta, commas, sig, smoothstep, approach, TAU } 
 
 const OVERLAY = document.getElementById('overlay');
 
+// Time compression. A column is minutes of falling with a decision in it about
+// once a minute, and the falling is not the game. Fast-forward runs the
+// simulation twice per frame rather than doubling the timestep, so the flight
+// model sees exactly the step it was tuned for and a descent flown at 2x lands
+// the same way as one flown at 1x.
+export const FAST_RATE = 2;
+// Seconds of unpowered trajectory that must remain before the ground. Compressed
+// time is for the part of a descent with nothing in it; the approach is the part
+// that is the game, and it is handed back at full rate whether you ask or not.
+const FAST_GUARD = 7;
+
 export class Game {
   constructor(canvas, input) {
     this.input = input;
@@ -38,6 +49,8 @@ export class Game {
     };
 
     this.t = 0;
+    this.fast = false;
+    this._fastAlarms = new Set();   // alarms acknowledged when it was engaged
     this.state = 'title';
     this.hud.plate(this.ship);
     this.showTitle();
@@ -74,6 +87,8 @@ export class Game {
     this.evaLocked = false;
     this.paused = false;
     this.ascending = false;
+    this.fast = false;
+    this._fastAlarms = new Set();
     this.formIndex = new Map(planet.bio.forms.map((f, i) => [f, i]));
     // Arrive tight on the ship, then pull back. The training world gets the
     // same treatment: the first thing anyone sees of this game should be the
@@ -120,7 +135,99 @@ export class Game {
     }
   }
 
-  setState(s) { this.state = s; if (s !== 'flight' && s !== 'eva') this.hud.warnings([]); }
+  setState(s) {
+    this.state = s;
+    if (s !== 'flight' && s !== 'eva') { this.hud.warnings([]); this.setFast(false, ''); }
+  }
+
+  /* ---------------------------------------------------- fast-forward --- */
+
+  // Whose flight the compressed seconds belong to, if anyone's.
+  fastCraft() {
+    if (this.state === 'flight') return this.lander;
+    if (this.state === 'eva') return this.explorer;
+    return null;
+  }
+
+  // Standing alarms, keyed by wording rather than by text, so that PRESSURE
+  // 24.6 bar and PRESSURE 26.1 bar read as one alarm still standing rather than
+  // as a new one every frame.
+  alarmKeys(craft) {
+    const out = new Set();
+    for (const w of craft?.warnings ?? []) if (w.s === 2) out.add(w.t.replace(/[\d.]+/g, '#'));
+    return out;
+  }
+
+  // Null while time compression is safe to run, otherwise why it is not. An
+  // empty string is a reason not worth a line of ticker — on the ground, in a
+  // menu, dead — where nobody needs telling that time is running normally.
+  // `known` is the set of alarms already accounted for; passing the ones
+  // standing right now asks the question the other way round: could this be
+  // engaged from here?
+  fastBlocked(known = this._fastAlarms) {
+    if (this.paused || this.termOpen) return '';
+    const craft = this.fastCraft();
+    if (!craft || craft.dead) return '';
+    if (this.state === 'flight' && craft.landed) return '';
+    // An alarm that was already up when you engaged is one you have read and
+    // decided about. A new one is the game asking for a decision, and taking
+    // that decision away is the one thing compressed time must never do.
+    for (const k of this.alarmKeys(craft)) if (!known.has(k)) return 'ALARM';
+    // The prediction is the unpowered arrival the HUD already flies ahead of the
+    // ship, so this yields on a shallow drift into a hillside as readily as on a
+    // dive. The departure autopilot is exempt: it holds the controls the whole
+    // way up and the player has nothing to take back, and low down it is under
+    // thrust while the prediction only ever asks where an unflown ship lands.
+    if (this.state === 'flight' && !this.ascending &&
+        craft.prediction && craft.prediction.t < FAST_GUARD) return 'GROUND';
+    return null;
+  }
+
+  // Whether the control would do anything at all if it were pressed now.
+  canFast() { return this.fast || this.fastBlocked(this.alarmKeys(this.fastCraft())) === null; }
+
+  // `why` is the blocker that took it away, when it was not the player.
+  setFast(on, why = null) {
+    if (on === this.fast) return;
+    this.fast = on;
+    if (on) {
+      this._fastAlarms = this.alarmKeys(this.fastCraft());
+      this.hud.say(this._fastAlarms.size
+        ? `FAST-FORWARD ×${FAST_RATE} — ALARM STANDING`
+        : `FAST-FORWARD ×${FAST_RATE}`, 1.8);
+      return;
+    }
+    this._fastAlarms = new Set();
+    if (why === null) { this.hud.say('FAST-FORWARD OFF', 1.4); return; }
+    // Handing the seconds back is the moment worth noticing, so it is said and
+    // sounded rather than left to the player to spot from the phase readout.
+    if (why) {
+      this.hud.say(why === 'GROUND'
+        ? 'FAST-FORWARD RELEASED — GROUND COMING UP'
+        : 'FAST-FORWARD RELEASED — NEW WARNING', 2.6);
+      this.audio.chime(520);
+    }
+  }
+
+  toggleFast() {
+    if (this.fast) { this.setFast(false); return; }
+    const why = this.fastBlocked(this.alarmKeys(this.fastCraft()));
+    if (why === null) { this.setFast(true); return; }
+    if (why) this.hud.say('TOO CLOSE TO THE GROUND TO COMPRESS TIME', 2.2);
+  }
+
+  // The phase readout carries the rate, so the one place that already says what
+  // the ship is doing also says how fast it is being done.
+  phase(name) { return this.fast ? `${name} ×${FAST_RATE}` : name; }
+
+  // Called from both flight and EVA, after the craft has been stepped, so the
+  // guard reads this frame's trajectory rather than the last one's.
+  fastKeys() {
+    if (this.input.hit('fast')) this.toggleFast();
+    if (!this.fast) return;
+    const why = this.fastBlocked();
+    if (why !== null) this.setFast(false, why);
+  }
 
   /* ------------------------------------------------------------- loop --- */
   update(dt) {
@@ -130,7 +237,13 @@ export class Game {
 
     // The development console freezes the world while it has the keyboard, so a
     // command is typed into a still frame rather than into a falling lander.
-    if (this.paused || this.termOpen) { this.hud.tickTicker(performance.now() / 1000); return; }
+    // Time compression does not survive a menu or the console: coming back to a
+    // still frame and having it run at double rate is not what anyone asked for.
+    if (this.paused || this.termOpen) {
+      this.setFast(false, '');
+      this.hud.tickTicker(performance.now() / 1000);
+      return;
+    }
     if (this.state === 'flight') this.updateFlight(dt);
     else if (this.state === 'eva') this.updateEva(dt);
     if (this.state === 'flight' || this.state === 'eva') this.updateTutorial(dt);
@@ -146,6 +259,7 @@ export class Game {
   updateFlight(dt) {
     const inp = this.input, l = this.lander, p = this.planet;
     l.update(dt, inp, this);
+    this.fastKeys();
     this.updateCreatures(dt);
     this.collectRemote(dt);
     this.collectSky(dt);
@@ -175,7 +289,7 @@ export class Game {
     if (l.throttle > 0.5) this.r.shake = Math.max(this.r.shake, 0.08 * l.throttle);
 
     this.hud.header(p, this.survey,
-      l.landed ? 'LANDED' : this.terrain.deck ? 'ENVELOPE' : 'DESCENT');
+      this.phase(l.landed ? 'LANDED' : this.terrain.deck ? 'ENVELOPE' : 'DESCENT'));
     this.hud.flight(l, this.flight, this.ship, this.mapCoverage());
     this.hud.environment(p, this.flight, l.altitude);
     this.hud.science(this.survey, this.ship);
@@ -186,7 +300,8 @@ export class Game {
       : l.landed
       ? '<kbd>F</kbd> DISEMBARK · <kbd>W</kbd> LIFT OFF · <kbd>ESC</kbd> MENU · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS'
       : `<kbd>W</kbd> THRUST · <kbd>SHIFT</kbd>+<kbd>W</kbd> VERNIER · <kbd>A</kbd><kbd>D</kbd> ROTATE · <kbd>SHIFT</kbd>+<kbd>A</kbd><kbd>D</kbd> SLIDE · <kbd>Q</kbd> LEVEL${
-          l.retroMax ? ' · <kbd>S</kbd> RETRO' : ''} · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS`);
+          l.retroMax ? ' · <kbd>S</kbd> RETRO' : ''} · <kbd>.</kbd> ${
+          this.fast ? 'BACK TO ×1' : `×${FAST_RATE}`} · <kbd>[</kbd><kbd>]</kbd> BRIGHTNESS`);
   }
 
   updateEva(dt) {
@@ -195,6 +310,7 @@ export class Game {
     ex.update(dt, inp, this);
     // The update can end the EVA (life support gone), which clears the explorer.
     if (this.explorer !== ex) return;
+    this.fastKeys();
     this.updateCreatures(dt);
     this.observeCreatures(dt);
     // The pack is for crossing broken ground, not for hovering over it. Held
@@ -230,7 +346,7 @@ export class Game {
 
     this.updateSound();
     this.r.follow(ex, this.terrain, dt, 'eva');
-    this.hud.header(this.planet, this.survey, 'EVA');
+    this.hud.header(this.planet, this.survey, this.phase('EVA'));
     this.hud.flight(l, this.flight, this.ship);
     this.hud.eva(ex, d);
     this.hud.environment(this.planet, this.flight, 0);
@@ -242,7 +358,8 @@ export class Game {
       : `<kbd>A</kbd><kbd>D</kbd> WALK · <kbd>W</kbd> ${ex.packGimbal
             ? 'JUMP · <kbd>W</kbd>+<kbd>A</kbd><kbd>D</kbd> FLY'
             : 'JUMP, HOLD FOR LIFT'} · <kbd>E</kbd> SURVEY · ` +
-        '<kbd>V</kbd> LOOK AHEAD · <kbd>ESC</kbd> MENU');
+        `<kbd>V</kbd> LOOK AHEAD · <kbd>.</kbd> ${
+          this.fast ? 'BACK TO ×1' : `×${FAST_RATE}`} · <kbd>ESC</kbd> MENU`);
   }
 
   // Music rises with altitude and gives way to whatever the planet itself

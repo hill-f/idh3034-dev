@@ -91,6 +91,7 @@ id selector can resurrect it.
 | `F` | disembark / board the lander |
 | `E` | survey the site you are standing at (hold) |
 | `V` | on foot: hold to pull the camera back and look ahead |
+| `.` | fast-forward — run the whole game at ×2 until something needs you |
 | `Esc` | pause menu — resume, leave the planet, catalogue, display |
 | `[` `]` | screen brightness |
 | `U` / `C` | refit (between visits) / field catalogue |
@@ -98,6 +99,26 @@ id selector can resurrect it.
 
 Approach living things **slowly**. Walking into them scatters them and costs you
 the record.
+
+### Fast-forward
+
+A column is minutes of falling with a decision in it about once a minute, and
+the falling is not the game. `.` — or the `▶▶` button on the console plate —
+runs everything at **×2** until something needs you, in flight and on foot
+alike. The **PHASE** readout carries the rate, so there is never a doubt about
+which speed you are watching.
+
+It is time compression, not a different flight model: the simulation takes two
+steps of the ordinary length per frame rather than one long one, so a descent
+flown at ×2 arrives exactly as it would have at ×1. And it hands the seconds
+back by itself, with a chime, the moment there is something to fly — a new
+alarm, or seven seconds of trajectory left before the ground — which is why it
+cannot be used to arrive somewhere twice as fast as you can think. An alarm
+already standing when you engage is one you have read and decided about, and
+does not keep taking it off you; a menu, the console and touchdown all end it.
+The one place the ground is not a reason to hand it back is the climb out: the
+ascent autopilot has the controls the whole way up, so there is nothing there
+to take back.
 
 ## How a visit goes
 
@@ -115,7 +136,9 @@ the record.
    volumes of that layer worth putting the instruments through, drifting on the
    wind, more of them appearing the longer you spend in the layer. Flying a
    transect through one takes several of that band's readings at once; sitting
-   in the layer still collects them, five times slower. In the lowest band the
+   in the layer still collects them, five times slower. Where it *is* a wait —
+   a band with nothing left in it, the climb back out — `.` runs the whole game
+   at double rate until something needs you. In the lowest band the
    instruments point down instead: flying a track across the ground builds a
    **map** of it, and mapped ground is graded for what it is worth setting down
    on. There is a best altitude to survey from, and it is not the ground.

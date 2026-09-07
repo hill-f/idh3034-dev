@@ -73,11 +73,17 @@ body{
 #fault-badge{color:var(--alarm);border:1px solid currentColor;padding:.15em .6em;
   border-radius:2px;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-#mute{
-  margin-left:auto;background:none;border:1px solid var(--ink-4);color:var(--ink-3);
+#fast,#mute{
+  background:none;border:1px solid var(--ink-4);color:var(--ink-3);
   font:inherit;letter-spacing:0;padding:.25em .8em;border-radius:3px;cursor:pointer;
 }
-#mute:hover{color:var(--ink);border-color:var(--edge)}
+/* The plate's controls sit together at the right-hand end of it. */
+#fast{margin-left:auto;min-width:5.4em}
+#fast:hover:not(:disabled),#mute:hover{color:var(--ink);border-color:var(--edge)}
+#fast.on{color:var(--ink);border-color:var(--edge);background:rgba(125,243,192,.12)}
+/* Time only compresses where there is time to spare, and the control says so
+   rather than silently doing nothing when it is pressed. */
+#fast:disabled{opacity:.3;cursor:default}
 #mute.off{opacity:.35;text-decoration:line-through}
 
 /* ---------------------------------------------------------- overlays fx --- */

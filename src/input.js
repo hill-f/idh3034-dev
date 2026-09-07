@@ -12,6 +12,7 @@ const MAP = {
   KeyF: 'eva',
   KeyV: 'survey',               // hold on foot: pull the camera back to look ahead
   KeyM: 'map',
+  Period: 'fast',               // and > , which is the same code
   KeyU: 'refit',
   KeyC: 'catalog',
   Backquote: 'debug',           // remove before release
